@@ -16,8 +16,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      include: ['src/**/*.{ts,vue,tsx}', 'shared/*.ts', 'server/api.ts'],
-      exclude: ['src/geometry.ts', 'src/main.ts'],
+      include: ['src/**/*.{ts,vue,tsx}', 'shared/*.ts', 'server/*.ts'],
+      exclude: ['src/main.ts'],
       thresholds: { perFile: true, lines: 60, statements: 60, functions: 60, branches: 60 },
     },
   },

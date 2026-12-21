@@ -54,7 +54,7 @@ npm.cmd run build
 npm.cmd run dev
 ~~~
 
-开发时 Vite 使用 5173，Node 后端使用 8787。双击版使用 5187，与开发版共用 SQLite 文件，请按需启动一个环境。编译或服务器运行中请勿移动数据库。覆盖率按文件检查四项指标，门槛均为 60%。统计所有 Vue 和 React 组件、业务工具和 server/api.ts，不含入口文件、存储适配器及纯坐标数据。可在 coverage/src/index.html 查看各组件结果。
+开发时 Vite 使用 5173，Node 后端使用 8787。双击版使用 5187，与开发版共用 SQLite 文件，请按需启动一个环境。编译或服务器运行中请勿移动数据库。当前覆盖率纳入 src、shared 和 server，排除 src/main.ts 启动入口；每文件四项门槛均为60%。
 
 ## 在本地模拟 Workers 和 D1
 
@@ -131,3 +131,13 @@ Step 6 用户可在停止服务后将旧数据库副本放到新目录 data/musc
 运行方法同上。前端目录为 src/。配色与表面样式集中在 src/tokens.css，Space Grotesk 拉丁可变字体和许可在 src/fonts/，构建时由 Vite 一起打包。以 8.6 源码为准，现有 Vue 页面切换、训练统计、接口、存储和 React 自定义元素 muscle-map 的 model 属性及 muscle-select 事件保持原有约定。容量图沿用 SVG，在相邻采样点间使用 0.35 的贝塞尔控制距离，悬浮或键盘聚焦时显示原始数据。肌群颜色等级对应 0、1–3、4–6、7–9、10+ 组。
 
 本次 npm run build 成功，32 项测试通过，总行覆盖率 96.19%，src 行覆盖率 94.59%。本地 Chromium 访客检查涵盖 1440、1024、400 像素宽度。查看 docs/evidence 下的截图和记录，覆盖率可打开 coverage/index.html。未在 Windows 实机、实体手机、真实 Ollama 环境或公网复验此版。
+
+## 最终交付说明
+在线体验：https://muscleos-ai.1lznyy.workers.dev/
+![训练总览](docs/screenshots/overview.png)
+![AI私教](docs/screenshots/coach.png)
+架构：Vue 3 → muscle-map Web Component（Shadow DOM + React）→ muscle-select CustomEvent → Vue 筛选；Hono API → SQLite 或 D1。当前项目没有 Pinia 依赖。
+本地 Node >=24：npm ci、npm run dev；测试 npm test、npm run test:coverage；构建 npm run build；云端预检 npm run cloud:check。
+本地 AI 尝试调用 127.0.0.1:11434 的 Ollama qwen2.5:3b 或 7b；不可用时使用规则分析。公网 Worker 使用规则回退，界面标识来源。
+Cloudflare 使用 wrangler.toml 中 DB 和 AUTH_LIMITER 绑定；按已有迁移和 Wrangler 流程部署，不删除或重建已有 D1。不要提交 .env、密钥、个人数据库或 node_modules。
+2026-12-21 测试37/37；V8 范围内语句93.7%、分支92.16%、函数91.87%、行95.81%；App.vue 语句89.07%，React MuscleMap.tsx 92.3%。启动和 Worker 适配部分使用 mock，不能代替端到端测试。历史 Step 数字仅供追溯。
