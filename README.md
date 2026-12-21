@@ -1,5 +1,7 @@
 # MuscleOS AI · Step 8.7
 
+公网访问：https://muscleos-ai.1lznyy.workers.dev
+
 Vue 3 + React + TypeScript 健身训练平台。八个页面共享训练记录与档案。前端通过 REST API 与 Hono 通信，双击版使用本机 SQLite，Workers 入口使用 D1。两个环境的数据和账号各自独立。智能周报通过训练规则生成，私教对话可选用本机 Ollama。
 
 ## 快速体验（Windows 11）

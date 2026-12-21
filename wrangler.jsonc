@@ -4,6 +4,7 @@
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "muscleos-db", "database_id": "00000000-0000-0000-0000-000000000000" }
-  ]
+    { "binding": "DB", "database_name": "muscleos-db", "database_id": "e019f76e-13d6-4fd7-8df4-5f40c6d995a2" }
+  ],
+  "ratelimits": [{ "name": "AUTH_LIMITER", "namespace_id": "886019763", "simple": { "limit": 12, "period": 60 } }]
 }
