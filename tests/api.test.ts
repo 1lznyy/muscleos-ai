@@ -1,0 +1,308 @@
+// @vitest-environment node
+import { test, expect } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { createApp } from '../server/api'
+import { sqlite } from '../server/sqlite'
+import { summarize, dayAt } from '../shared/training'
+
+function service(db: DatabaseSync) {
+  return createApp(sqlite(db, () => {}))
+}
+async function client(db: DatabaseSync, mode = 'register', key = '') {
+  const api = service(db)
+  const init = await api.request('/api/auth', {
+    method: 'POST',
+    headers: { 'x-muscle-client': '4' },
+    body: JSON.stringify({ mode, key, name: '测试' }),
+  })
+  const data = await init.json()
+  const cookie = init.headers.get('set-cookie')?.split(';')[0] ?? ''
+  return {
+    cookie,
+    init,
+    ...data,
+    request: (path: string, opts: RequestInit = {}) =>
+      api.request(path, {
+        ...opts,
+        headers: { cookie, 'x-muscle-client': '4', 'x-muscle-owner': data.owner, ...opts.headers },
+      }),
+  }
+}
+test('写入后重新创建服务仍可查询，非法输入不会落库', async () => {
+  const db = new DatabaseSync(':memory:')
+  const app = await client(db)
+  const post = (body: string, json = true) =>
+    app.request('/api/workouts', {
+      method: 'POST',
+      headers: json ? { 'Content-Type': 'application/json' } : {},
+      body,
+    })
+  const entry = { exercise: '杠铃卧推', kg: 80, reps: 6, sets: 3 }
+  expect((await post('bad', false)).status).toBe(415)
+  for (const input of [
+    'bad',
+    'null',
+    ...[
+      { kg: -1 },
+      { kg: 0.1 },
+      { sets: 2.5 },
+      { exercise: '未定义' },
+      { reps: 0 },
+      { reps: 101 },
+      { sets: 31 },
+      { kg: '80' },
+    ].map((p) => JSON.stringify({ ...entry, ...p })),
+  ])
+    expect((await post(input)).status).toBe(400)
+  expect((await post(JSON.stringify(entry))).status).toBe(201)
+  const res = await (await client(db, 'login', app.key)).request('/api/workouts')
+  expect(await res.json()).toMatchObject({ rows: [{ ...entry, demo: 0 }] })
+  db.close()
+})
+test('每次访客体验彼此隔离，退出清除对应示例', async () => {
+  const db = new DatabaseSync(':memory:')
+  const a = await client(db, 'guest'),
+    b = await client(db, 'guest')
+  expect((await (await a.request('/api/workouts')).json()).rows).toHaveLength(17)
+  expect((await a.request('/api/auth', { method: 'DELETE' })).status).toBe(200)
+  expect((await a.request('/api/auth')).status).toBe(401)
+  expect((await (await b.request('/api/workouts')).json()).rows).toHaveLength(17)
+  expect(db.prepare('SELECT count(*) AS n FROM entries').get()?.n).toBe(17)
+  db.close()
+})
+test('上海时区跨年和统计范围', () => {
+  expect(dayAt(0, Date.parse('2026-12-31T16:00:00Z'))).toBe('2027-01-01')
+  const row = { day: '2026-12-26', kg: 80, reps: 6, sets: 3, exercise: '杠铃卧推', id: 1, demo: 0 }
+  const data = summarize([row, { ...row, day: '2026-12-25' }], 7, '2027-01-01')
+  expect(data).toMatchObject({ total: 1440, active: 1, sets: 3, byGroup: { 胸部: 3, 肩部: 0 } })
+})
+
+import { initial, report, validProfile } from '../shared/training'
+test('编辑保留日期，删除后不重新创建示例，档案跨重启持久化', async () => {
+  const db = new DatabaseSync(':memory:')
+  const app = await client(db, 'guest')
+  const put = (path: string, data: unknown) =>
+    app.request('/api/' + path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  const entry = { exercise: '杠铃卧推', kg: 75, reps: 7, sets: 4 }
+  expect((await put('workouts/1', null)).status).toBe(400)
+  expect((await put('workouts/120', entry)).status).toBe(404)
+  const result = await put('workouts/1', entry)
+  expect(await result.json()).toMatchObject({ ...entry, day: dayAt(-12), demo: 1 })
+  expect((await put('profile', { ...initial, goal: 8 })).status).toBe(400)
+  const me = { ...initial, name: '运动员', goal: 4, includeDemo: false }
+  expect((await put('profile', me)).status).toBe(200)
+  for (let id = 1; id <= 17; id++)
+    expect((await app.request('/api/workouts/' + id, { method: 'DELETE' })).status).toBe(200)
+  expect((await app.request('/api/workouts/1', { method: 'DELETE' })).status).toBe(404)
+  const after = await service(db).request('/api/workouts', { headers: { cookie: app.cookie } })
+  expect(await after.json()).toMatchObject({ rows: [], profile: me })
+  db.close()
+})
+test('个人资料校验与周报对比边界', () => {
+  expect(validProfile(null)).toBe(false)
+  for (const patch of [
+    { goal: 2.5 },
+    { weight: -1 },
+    { height: 300 },
+    { name: ' ' },
+    { includeDemo: 1 },
+  ])
+    expect(validProfile({ ...initial, ...patch })).toBe(false)
+  const row = { id: 1, day: dayAt(), kg: 75, exercise: '杠铃卧推', reps: 5, sets: 4, demo: 0 }
+  const prior = { ...row, day: dayAt(-8) }
+  expect(report([], dayAt(), 4)[0]).toContain('还没有')
+  expect(report([row], dayAt(), 1)[0]).toContain('达到')
+  expect(report([row], dayAt(), 4)[0]).toContain('还差')
+  for (const [sets, text] of [
+    [3, '增加'],
+    [4, '持平'],
+    [5, '减少'],
+  ] as const)
+    expect(report([row, { ...prior, sets }], dayAt(), 4)[1]).toContain(text)
+})
+test('账号归属、会话、旧标签页写入保护和登录码校验', async () => {
+  const db = new DatabaseSync(':memory:')
+  const api = service(db)
+  expect((await api.request('/api/workouts')).status).toBe(401)
+  expect((await api.request('/api/auth', { method: 'POST' })).status).toBe(403)
+  expect(
+    (await api.request('/api/auth', { headers: { origin: 'https://example.org' } })).status,
+  ).toBe(403)
+  expect((await client(db, 'missing')).init.status).toBe(400)
+  expect((await client(db, 'login', 'invalid')).init.status).toBe(401)
+  const a = await client(db),
+    b = await client(db)
+  expect(a.key).toHaveLength(48)
+  const data = { exercise: '杠铃卧推', kg: 80, reps: 6, sets: 3 }
+  const write = { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }
+  expect((await a.request('/api/workouts', { ...write, method: 'POST' })).status).toBe(201)
+  expect((await (await b.request('/api/workouts')).json()).rows).toHaveLength(0)
+  expect((await b.request('/api/workouts/1', { method: 'DELETE' })).status).toBe(404)
+  expect((await b.request('/api/workouts/1', { ...write, method: 'PUT' })).status).toBe(404)
+  expect(
+    (await a.request('/api/profile', { method: 'PUT', headers: { 'x-muscle-owner': b.owner } }))
+      .status,
+  ).toBe(409)
+  expect((await a.request('/api/auth')).status).toBe(200)
+  await a.request('/api/auth', { method: 'DELETE' })
+  expect((await a.request('/api/workouts')).status).toBe(401)
+  expect((await client(db, 'login', a.key)).owner).toBe(a.owner)
+  db.close()
+})
+test('本机旧记录只归入迁移账号，重复启动不重复导入', async () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(
+    "CREATE TABLE workouts(id INTEGER PRIMARY KEY,day,exercise,kg,reps,sets,demo);INSERT INTO workouts VALUES(1,'2026-12-21','杠铃划船',1,1,1,0)",
+  )
+  let key = ''
+  sqlite(db, (k) => {
+    key = k
+  })
+  const me = await client(db, 'login', key)
+  expect((await (await me.request('/api/workouts')).json()).rows).toHaveLength(1)
+  expect((await (await (await client(db)).request('/api/workouts')).json()).rows).toHaveLength(0)
+  db.close()
+})
+import {
+  template,
+  validCycle,
+  validDay,
+  shift,
+  progression,
+  epley,
+  weightWeeks,
+  currentBlock,
+  completedSets,
+  performance,
+} from '../shared/performance'
+test('14 天循环、跨年和未来日期限制', () => {
+  const start = '2026-12-21'
+  const cycle = template(start)
+  expect(cycle.days.filter((d) => d.length)).toHaveLength(10)
+  expect(validCycle(cycle, start)).toBe(true)
+  expect(validCycle({ ...cycle, start: '2026-12-22' }, start)).toBe(false)
+  expect(validDay('2026-02-29', start)).toBe(false)
+  expect(validDay('2024-02-29', start)).toBe(true)
+  expect(currentBlock(start, '2027-01-05')).toEqual({ first: '2027-01-04', index: 1, number: 2 })
+  cycle.days[0].push(cycle.days[0][0])
+  expect(validCycle(cycle, start)).toBe(false)
+})
+test('PR、估算和同重量双渐进边界', () => {
+  const a = { id: 1, exercise: '杠铃卧推', day: '2026-12-20', sets: 4, kg: 80, reps: 8, demo: 0 }
+  const b = { ...a, day: '2026-12-21' }
+  const run = (rows: (typeof a)[]) => progression(rows, a.exercise)
+  expect(epley(80, 6)).toBe(96)
+  expect(epley(90, 1)).toBe(90)
+  expect(epley(40, 11)).toBeNull()
+  expect(run([])).toContain('没有')
+  expect(run([a, b])).toContain('满足加重')
+  expect(run([a, { ...b, kg: 82.5 }])).toContain('确认')
+  expect(run([a, a])).toContain('确认')
+  expect(run([{ ...b, reps: 6 }])).toContain('下一目标')
+  expect(
+    run([
+      { ...a, sets: 3 },
+      { ...a, sets: 1, kg: 75 },
+    ]),
+  ).toContain('暂不判断')
+  expect(completedSets(a, [a, { ...a, demo: 1 }, { ...a, kg: 75 }, { ...a, reps: 7 }])).toBe(4)
+  expect(
+    performance([a, { ...b, kg: 95, reps: 1 }, { ...b, kg: 70, reps: 12 }], a.exercise),
+  ).toMatchObject({ max: 95, single: 95, best: 101.3 })
+  expect(
+    weightWeeks(
+      [
+        { day: a.day, kg: 80 },
+        { day: b.day, kg: 82 },
+        { day: '2026-12-14', kg: 84 },
+      ],
+      b.day,
+    ).delta,
+  ).toBe(-3)
+})
+test('周期与体重隔离、同日覆盖、历史补录和非法日期', async () => {
+  const db = new DatabaseSync(':memory:')
+  const a = await client(db),
+    b = await client(db)
+  const save = (path: string, data: unknown, method = 'PUT') =>
+    a.request('/api/' + path, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  const day = dayAt(-2)
+  const plan = template(day)
+  expect((await save('cycle', {})).status).toBe(400)
+  expect((await save('cycle', plan)).status).toBe(200)
+  expect((await save('weight', { day, kg: -1 })).status).toBe(400)
+  expect((await save('weight', { day, kg: 84 })).status).toBe(200)
+  expect((await save('weight', { day, kg: 83.5 })).status).toBe(200)
+  expect((await save('workouts', { ...plan.days[0][0], day: shift(day, 4) }, 'POST')).status).toBe(
+    400,
+  )
+  expect((await save('workouts', { ...plan.days[0][0], day }, 'POST')).status).toBe(201)
+  expect(await (await b.request('/api/workouts')).json()).toMatchObject({
+    cycle: null,
+    weights: [],
+    rows: [],
+  })
+  expect((await b.request('/api/weight/' + day, { method: 'DELETE' })).status).toBe(404)
+  expect(await (await a.request('/api/workouts')).json()).toMatchObject({
+    cycle: plan,
+    weights: [{ day, kg: 83.5 }],
+    rows: [{ day }],
+  })
+  expect((await a.request('/api/weight/' + day, { method: 'DELETE' })).status).toBe(200)
+  db.close()
+})
+import { vi } from 'vitest'
+test('本机模型适配和断线处理', async () => {
+  const db = new DatabaseSync(':memory:')
+  const a = await client(db)
+  const api = createApp(
+    sqlite(db, () => {}),
+    true,
+  )
+  const ask = () =>
+    api.request('/api/coach', {
+      method: 'POST',
+      headers: { cookie: a.cookie, 'x-muscle-client': '4', 'x-muscle-owner': a.owner },
+      body: JSON.stringify({ question: '总结周报' }),
+    })
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ models: [{ name: 'qwen2.5:3b' }] }))
+      .mockResolvedValueOnce(Response.json({ message: { content: '模拟回答' } }))
+      .mockRejectedValueOnce(Error()),
+  )
+  try {
+    expect(await (await ask()).json()).toMatchObject({ answer: '模拟回答' })
+    expect(await (await ask()).json()).toMatchObject({ answer: null })
+  } finally {
+    vi.unstubAllGlobals()
+    db.close()
+  }
+})
+
+test('开发代理允许指定本机来源，其他来源及跨站请求仍拒绝', async () => {
+  const db = new DatabaseSync(':memory:')
+  const store = sqlite(db, () => {})
+  const app = createApp(store, true, ['http://127.0.0.1:5173'])
+  const post = (origin: string, site = 'same-origin') => ({
+    method: 'POST',
+    headers: { origin, 'sec-fetch-site': site, 'x-muscle-client': '4' },
+    body: JSON.stringify({ mode: 'guest' }),
+  })
+  const url = 'http://127.0.0.1:8787/api/auth'
+  expect((await app.request(url, post('http://127.0.0.1:5173'))).status).toBe(200)
+  expect((await app.request(url, post('https://other.example'))).status).toBe(403)
+  expect((await app.request(url, post('http://127.0.0.1:5173', 'cross-site'))).status).toBe(403)
+  expect((await createApp(store).request(url, post('http://127.0.0.1:5173'))).status).toBe(403)
+  db.close()
+})

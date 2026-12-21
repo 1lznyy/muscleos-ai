@@ -1,0 +1,25 @@
+CREATE TABLE IF NOT EXISTS accounts (
+ id TEXT PRIMARY KEY,
+ key_hash TEXT UNIQUE,
+ profile TEXT NOT NULL,
+ expires INTEGER
+);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY,
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entries (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ owner TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ day TEXT NOT NULL,
+ exercise TEXT NOT NULL,
+ kg REAL NOT NULL,
+ reps INTEGER NOT NULL,
+ sets INTEGER NOT NULL,
+ demo INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS account_days ON entries(owner,day DESC,id DESC);
+CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+CREATE INDEX IF NOT EXISTS account_expiry ON accounts(expires);
+CREATE INDEX IF NOT EXISTS session_owner ON sessions(owner);

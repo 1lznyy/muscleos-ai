@@ -1,0 +1,50 @@
+{
+  "name": "muscleos-ai",
+  "private": true,
+  "version": "0.8.7",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run api\" \"vite\"",
+    "api": "node server/main.ts",
+    "build": "vue-tsc --noEmit && vite build && esbuild server/local.ts --bundle --platform=node --target=node24 --format=esm --outfile=local-build/launch.mjs",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "d1:setup": "wrangler d1 migrations apply DB --local",
+    "d1:dev": "wrangler dev --local --port 8788",
+    "cloud:check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "@lucide/vue": "^1.94.0",
+    "hono": "^4.9.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "vue": "^3.5.17"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "@vue/test-utils": "^2.4.6",
+    "concurrently": "^9.2.0",
+    "esbuild": "0.28.2",
+    "jsdom": "^27.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "5.1.2",
+    "vue-tsc": "^3.0.0",
+    "wrangler": "^4.176.1"
+  },
+  "overrides": {
+    "js-beautify": {
+      "glob": "15.0.9"
+    },
+    "minimatch": "11.0.20"
+  }
+}
