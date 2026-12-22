@@ -1,35 +1,29 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ArrowRight, KeyRound, Copy, Play } from '@lucide/vue'
+import { KeyRound, Play, Eye, EyeOff } from '@lucide/vue'
 import App from './App.vue'
 import type { Group } from '../shared/training'
 type Session = { owner: string; guest: boolean }
 const session = ref<Session | null>(null)
-const busy = ref(true),
-  error = ref(''),
-  create = ref(false),
-  issued = ref(''),
-  value = ref(''),
-  copied = ref('')
+type Mode = 'password-login'|'password-register'|'bind'|'password-change'
+const busy=ref(true), error=ref(''), mode=ref<Mode>('password-login')
+const username=ref(''), password=ref(''), nickname=ref(''), legacyCode=ref(''), newPassword=ref(''), reveal=ref(false)
 const chosen = ref<Group | null>(null)
 const counts: Record<Group, number> = { 胸部: 7, 背部: 11, 肩部: 7, 腿部: 4, 手臂: 3, 核心: 3 }
 function preview(event: Event) {
   const g = (event as CustomEvent<Group>).detail
   chosen.value = chosen.value === g ? null : g
 }
-function toggleForm() {
-  create.value = !create.value
-  value.value = ''
-  error.value = ''
+function switchMode(next:Mode) {
+  mode.value=next
+  password.value='';newPassword.value='';legacyCode.value='';nickname.value='';reveal.value=false;error.value=''
 }
-function clear() {
-  session.value = null
-  value.value = ''
-  issued.value = ''
-  create.value = false
-  copied.value = ''
-  error.value = ''
-  document.title = 'MuscleOS AI · 训练空间'
+function toggleForm(){switchMode(mode.value==='password-login'?'password-register':'password-login')}
+function clear(){
+  session.value=null
+  username.value=''
+  switchMode('password-login')
+  document.title='MuscleOS AI · 训练空间'
 }
 async function restore() {
   try {
@@ -43,7 +37,7 @@ async function restore() {
   }
 }
 onMounted(restore)
-async function enter(mode: 'login' | 'register' | 'guest') {
+async function enter(action: Mode | 'guest') {
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -51,35 +45,21 @@ async function enter(mode: 'login' | 'register' | 'guest') {
     const res = await fetch('/api/auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Muscle-Client': '4' },
-      body: JSON.stringify({
-        mode,
-        ...(mode === 'register'
-          ? { name: value.value }
-          : mode === 'login'
-            ? { key: value.value }
-            : {}),
-      }),
+      body: JSON.stringify(action==='guest'?{mode:action}:{mode:action,username:username.value.trim(),password:password.value,
+        ...(action==='password-register'?{name:nickname.value.trim()}:action==='bind'?{key:legacyCode.value.trim()}:action==='password-change'?{newPassword:newPassword.value}:{})}),
     })
     const data = await res.json()
     if (!res.ok) {
       error.value = data.error
       return
     }
-    value.value = ''
+    username.value=''
+    switchMode('password-login')
     session.value = { owner: data.owner, guest: data.guest }
-    issued.value = data.key ?? ''
   } catch {
     error.value = '未连接到训练服务，请稍后重试。'
   } finally {
     busy.value = false
-  }
-}
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(issued.value)
-    copied.value = '已复制'
-  } catch {
-    copied.value = '请手动复制'
   }
 }
 async function logout() {
@@ -102,7 +82,7 @@ async function logout() {
 </script>
 <template>
   <App
-    v-if="session && !issued"
+    v-if="session"
     :owner="session.owner"
     :guest="session.guest"
     @expired="clear"
@@ -125,60 +105,30 @@ async function logout() {
       </section>
       <section class="gate">
         
-        <template v-if="issued">
-          <h1>保存你的登录码</h1>
-          <p>这是唯一的登录凭证，仅在这里显示一次。请保存到密码管理器，不要分享或截图外传。</p>
-          <code>{{ issued }}</code>
-          <button class="copy" @click="copy">
-            <Copy :size="16" />{{ copied || '复制登录码' }}
-          </button>
-          <button class="primary enter" @click="issued = ''">
-            已保存，进入总览 <ArrowRight :size="17" />
-          </button>
-        </template>
-        <template v-else>
-          <h1>{{ create ? '创建个人账号' : '进入训练空间' }}</h1>
-          <p>
-            {{
-              create
-                ? '新账号从空白日志开始，创建后会生成专属登录码。'
-                : '用登录码继续训练，或用示例记录体验训练分析。'
-            }}
-          </p>
-          <form @submit.prevent="enter(create ? 'register' : 'login')">
-            <label v-if="create"
-              >昵称<input name="nickname"
-                key="name"
-                v-model.trim="value"
-                required
-                maxlength="16"
-                placeholder="最多 16 个字符"
-                autocomplete="nickname"
-            /></label>
-            <label v-else
-              >个人登录码<input name="loginCode"
-                key="secret"
-                v-model.trim="value"
-                type="password"
-                required
-                autocomplete="current-password"
-                placeholder="粘贴你的 48 位登录码"
-            /></label>
-            <p role="alert" v-if="error">{{ error }}</p>
-            <button class="primary" :disabled="busy">
-              <KeyRound :size="17" />{{ create ? '生成登录码' : '登录' }}
-            </button>
-          </form>
-          <button class="toggleMode" :disabled="busy" @click="toggleForm">
-            {{ create ? '已有登录码，返回登录' : '没有登录码？创建个人账号' }}
-          </button>
-          <div class="demo">
-            <button class="guest" :disabled="busy" @click="enter('guest')">
-              <Play :size="16" />一键体验
-            </button>
-            <p>独立访客空间 · 有效 2 小时 · 退出清除</p>
-          </div>
-        </template>
+        <h1>{{ mode==='password-register'?'创建个人账号':mode==='bind'?'迁移旧账号':mode==='password-change'?'修改密码':'欢迎回来' }}</h1>
+        <p>{{ mode==='bind'?'使用原登录码绑定用户名和密码，训练数据与私教记忆保持不变。':mode==='password-register'?'创建账号，跨设备同步训练数据与偏好。':mode==='password-change'?'验证原密码后修改，其他设备需要重新登录。':'进入你的个人训练空间。' }}</p>
+        <form @submit.prevent="enter(mode)">
+          <label>用户名<input name="username" v-model.trim="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" placeholder="3–24 位字母、数字或下划线"/></label>
+          <label v-if="mode==='password-register'">昵称<input name="nickname" v-model.trim="nickname" required maxlength="16" autocomplete="nickname" placeholder="训练中显示的名字"/></label>
+          <label v-if="mode==='bind'">原登录码<input name="loginCode" v-model.trim="legacyCode" type="password" required minlength="48" maxlength="48" autocomplete="off" placeholder="原有 48 位登录码"/></label>
+          <label> {{mode==='password-change'?'原密码':'密码'}}
+            <span class="password-field"><input name="password" v-model="password" :type="reveal?'text':'password'" required minlength="12" maxlength="128" :autocomplete="mode==='password-register'||mode==='bind'?'new-password':'current-password'" placeholder="至少 12 位字符"/>
+            <button type="button" class="reveal-password" :aria-label="reveal?'隐藏密码':'显示密码'" @click="reveal=!reveal"><EyeOff v-if="reveal" :size="17"/><Eye v-else :size="17"/></button></span>
+          </label>
+          <label v-if="mode==='password-change'">新密码<input name="newPassword" v-model="newPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="至少 12 位，与原密码不同"/></label>
+          <p v-if="mode==='password-register'||mode==='bind'" class="auth-note">请妥善保存密码，当前未接入邮箱找回。迁移后原登录码停用。</p>
+          <p role="alert" v-if="error">{{ error }}</p>
+          <button class="primary" :disabled="busy"><KeyRound :size="17"/>{{ mode==='password-register'?'创建账号':mode==='bind'?'绑定并登录':mode==='password-change'?'修改并登录':'登录' }}</button>
+        </form>
+        <button class="toggleMode" :disabled="busy" @click="toggleForm">{{ mode==='password-login'?'没有账号？立即注册':'返回登录' }}</button>
+        <div v-if="mode==='password-login'" class="auth-links">
+          <button type="button" :disabled="busy" class="bind-mode" @click="switchMode('bind')">旧登录码迁移</button>
+          <button type="button" :disabled="busy" class="change-mode" @click="switchMode('password-change')">修改密码</button>
+        </div>
+        <div class="demo">
+          <button class="guest" :disabled="busy" @click="enter('guest')"><Play :size="16"/>一键体验</button>
+          <p>独立访客空间 · 有效 2 小时 · 退出清除</p>
+        </div>
       </section>
     </div>
   </div>
@@ -260,6 +210,12 @@ async function logout() {
   font-size: 14px;
   padding: 14px;
 }
+.password-field { position:relative;display:block;width:100%; }
+.password-field input { width:100%;padding-right:48px; }
+.gate .reveal-password { position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:grid;place-items:center; }
+.auth-links { display:flex;gap:10px;margin-bottom:10px; }
+.gate .auth-links button { color:var(--lime);font-size:12px;height:32px; }
+.gate .auth-note { color:#aeb7ab;font-size:12px; }
 .gate .toggleMode {
   font-size: 13px;
   margin: 10px 0;

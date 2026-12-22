@@ -1,20 +1,28 @@
 <div align="center">
 
-# MuscleOS AI
+# MuscleOS AI — v1.0.0
 
 **Strength training analytics · 力量训练分析与进阶追踪**
 
-[Live demo](https://muscleos-ai.1lznyy.workers.dev/) · [2-minute walkthrough (earlier UI)](docs/demo/MuscleOS-Demo.mp4) · [Engineering notes](docs/engineering.md) · [中文说明](README.zh-CN.md)
+[Live demo](https://muscleos-ai.1lznyy.workers.dev/) · [2-minute v1.0 demo](docs/demo/MuscleOS-v1-Demo.mp4) · [Design report (中文)](docs/design-report-v1.pdf) · [Release notes](CHANGELOG.md) · [Engineering notes](docs/engineering.md) · [中文说明](README.zh-CN.md)
 
 TypeScript · Vue 3 · Vue Router · React 19 · Hono · Cloudflare Workers + D1 · Workers AI
 
 </div>
 
-![MuscleOS dashboard showing weekly training volume, a muscle map and the underlying workout log](docs/screenshots/overview.png)
+![MuscleOS dashboard showing weekly training volume, a muscle map and the underlying workout log](docs/screenshots/v1-overview.png)
 
 **What should change after four sets of six on the bench press?** MuscleOS connects the answer to the exact sets a lifter logged. The dashboard tracks weekly volume, the muscle map filters the log, and a progression rule checks whether the same load was completed on two separate training days.
 
 MuscleOS uses transparent training rules, with an opt-in cloud coaching Agent in this release and optional local Qwen through Ollama. The cloud Agent is active only after deploying this version with the Workers AI binding; the public URL may still serve an earlier build. The interface is in Simplified Chinese.
+
+## v1.0 account and memory
+
+Username/password sign-in with scrypt and per-user salts, one-time migration from legacy sign-in codes without changing account IDs, password change with session revocation, and D1-backed coach preferences with optimistic concurrency. Guest mode remains independent. [Authentication design](docs/auth.md) · [Memory design](docs/memory.md).
+
+![v1.0 username and password entry](docs/screenshots/v1-login.png)
+
+![Saved coach preference loaded in a new browser context](docs/screenshots/v1-memory.png)
 
 ## Training review and coaching
 
@@ -53,6 +61,19 @@ Open the [live demo](https://muscleos-ai.1lznyy.workers.dev/) and choose **一�
 
 ![Selecting the chest in the React body map filters the Vue log](docs/screenshots/selection.png)
 
+## System architecture
+
+```mermaid
+flowchart LR
+    Vue["Vue 3 + Router"] <-->|DOM property / CustomEvent| React["React muscle map"]
+    Vue -->|JSON + Session Cookie| Hono["Hono API / Worker"]
+    Hono --> DB["D1 / SQLite"]
+    Hono --> Agent["Bounded coach Agent"]
+    Agent --> Tools["Validated read-only training tools"]
+    Agent --> RAG["Keyword + optional vector RAG"]
+    Agent --> Model["Workers AI / local Ollama adapter"]
+```
+
 ## Engineering decisions
 
 | Problem | Implementation | Where to look |
@@ -81,14 +102,14 @@ The body map assigns each exercise to one primary muscle group. It shows trainin
 
 Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The catalog was also checked for combined filters, nested picker selection, saved workouts after reload, and horizontal overflow. The figures below are local test results, not a claim of production uptime.
 
-**85 tests passed** in the cloud reliability build. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. The previous public smoke check reached the fallback path twice; successful live generation and embeddings remain unverified for this patch. See [cloud evaluation](docs/cloud-eval.md).
+**93 tests passed** in the v1.0 release candidate. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. The previous public smoke check reached the fallback path twice; successful live generation and embeddings remain unverified for this patch. See [cloud evaluation](docs/cloud-eval.md).
 
 | V8 coverage | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 93.07% | 92.29% | 90.42% | 95.82% |
-| Frontend | 90.35% | 91.28% | 88.91% | 93.59% |
+| All included files | 93.10% | 92.29% | 90.26% | 96.08% |
+| Frontend | 90.11% | 91.15% | 88.68% | 93.79% |
 
-[Earlier coverage screenshot](docs/screenshots/coverage.png) · [Earlier per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
+[Current verification record](docs/verification-v1.md) · [Earlier coverage screenshot](docs/screenshots/coverage.png) · [Earlier per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
 
 ## Run locally
 
@@ -117,7 +138,7 @@ The last command performs a dry run. For the standalone build, run `node local-b
 
 ## Coach memory
 
-Explicitly saved notes accompany model requests. Storage is per account in this browser, in memory only for guests. Local rules ignore notes. Clearing a note does not recall earlier requests.
+Memory v2 stores explicitly saved preferences per authenticated account in D1 (SQLite for the local server). Signing into the same deployed site on another device loads the saved note. Revision-based writes prevent stale overwrites; guests retain only temporary page memory. Local rules ignore notes. Clearing is synchronized but does not recall earlier model requests. See the [Memory v2 implementation and verification guide](docs/memory.md).
 
 ## RAG · [检索实战指南](docs/rag.md)
 

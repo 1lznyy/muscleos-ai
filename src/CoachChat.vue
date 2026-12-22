@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import { Sparkles, ArrowUp, TrendingUp, CalendarRange, Dumbbell, ArrowUpRight } from '@lucide/vue'
 import { analyzePlateau } from '../shared/plateau'
 import { advice } from '../shared/coach'
@@ -30,20 +30,57 @@ const memoryKey = props.memoryOwner ? 'muscleos:coach:v1:' + props.memoryOwner :
 const saved = ref('')
 const status = ref('')
 const editor = ref<HTMLDetailsElement>()
+const legacy = ref('')
+const revision = ref<number|null>(null)
+const memoryBusy = ref(false)
+const draftNote = ref('')
 try {
-  if(memoryKey) saved.value = localStorage.getItem(memoryKey)?.slice(0,240) ?? ''
-} catch { status.value = '无法读取浏览器存储' }
-const draftNote = ref(saved.value)
-function saveNote(clear = false) {
-  const next = clear ? '' : draftNote.value.trim().slice(0,240)
+  if(memoryKey) legacy.value = localStorage.getItem(memoryKey)?.slice(0,240) ?? ''
+} catch { status.value = '无法读取浏览器旧记忆' }
+function validMemory(value: any): value is {note:string;revision:number;updatedAt:number|null} {
+  return value && typeof value.note==='string' && value.note.length<=240 && Number.isSafeInteger(value.revision) && value.revision>=0
+}
+async function loadMemory() {
+  if(!memoryKey || memoryBusy.value)return
+  memoryBusy.value=true
   try {
-    if(memoryKey) {
-      if(next) localStorage.setItem(memoryKey,next)
-      else localStorage.removeItem(memoryKey)
-    }
-    saved.value = draftNote.value = next
-    status.value = next ? '已保存' : '已清空'
-  } catch { status.value = '存储失败，原记忆未更改' }
+    const res=await props.request('/api/coach/memory',{method:'GET',signal:AbortSignal.timeout(10000)})
+    if(!res.ok)throw Error()
+    const data=await res.json()
+    if(!validMemory(data))throw Error()
+    saved.value=draftNote.value=data.note
+    revision.value=data.revision
+    status.value='已同步'
+  } catch { revision.value=null;status.value='同步失败，草稿保留；请重新载入' }
+  finally { memoryBusy.value=false }
+}
+onMounted(()=>{if(memoryKey)void loadMemory()})
+function importLegacy() {
+  draftNote.value=legacy.value
+  status.value='已复制旧记忆，请核对后手动保存到账号'
+}
+async function saveNote(clear = false) {
+  if(memoryBusy.value)return
+  const next = clear ? '' : draftNote.value.trim().slice(0,240)
+  if(!memoryKey) {
+    saved.value=draftNote.value=next
+    status.value=next?'已保存临时记忆':'已清空临时记忆'
+    return
+  }
+  if(revision.value===null){status.value='请先重新载入云端记忆';return}
+  memoryBusy.value=true
+  try {
+    const res=await props.request('/api/coach/memory',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({note:next,revision:revision.value}),signal:AbortSignal.timeout(10000)})
+    if(res.status===412){revision.value=null;status.value='其他设备已修改，草稿保留；请先复制草稿，再重新载入核对';return}
+    if(!res.ok)throw Error()
+    const data=await res.json()
+    if(!validMemory(data))throw Error()
+    saved.value=draftNote.value=data.note
+    revision.value=data.revision
+    status.value=next?'已同步到账号':'已同步清空'
+    try{localStorage.removeItem(memoryKey);legacy.value=''}catch{status.value+='；旧浏览器副本未删除'}
+  } catch { revision.value=null;status.value='保存状态未知，草稿保留；请重新载入核对' }
+  finally {memoryBusy.value=false}
 }
 function excerpt(q:string) {
   const note = [draftNote.value,q].filter(Boolean).join(' / ')
@@ -121,7 +158,7 @@ async function ask(input: string) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: q,
-          memory: saved.value || undefined,
+          memory: memoryKey ? undefined : saved.value || undefined,
           cloud: useCloud.value && props.cloudAvailable,
           summary: useCloud.value && props.cloudAvailable ? undefined : result.summary,
           context: messages.value.slice(-2).map((m) => m.question),
@@ -191,11 +228,13 @@ async function apply() {
       对话仅保留最近六轮，离开本页清空。训练计划按模板生成，应用前须确认。请勿输入隐私信息。
     </p>
     <details ref="editor" class="memory">
-      <summary>私教记忆 · {{saved ? '已启用' : '未设置'}}</summary>
-      <p>{{memoryKey ? '仅保存在此浏览器，按账号区分。' : '临时记忆，离开私教页后清空。'}}保存后随模型提问发送，开启云端时会发给云端模型。本地规则不使用记忆。请勿填写敏感信息。</p>
-      <textarea aria-label="训练偏好" v-model="draftNote" maxlength="240" rows="3" placeholder="例如，每周四练，优先练肩，喜欢简短回答" @input="status=''"></textarea>
-      <div><button type="button" @click="saveNote()" :disabled="!draftNote.trim()">保存记忆</button>
-      <button type="button" @click="saveNote(true)">清空</button>
+      <summary>私教记忆 · {{memoryKey && revision===null ? '未同步' : saved ? '已启用' : '未设置'}}</summary>
+      <p>{{memoryKey ? '手动保存到账号，换设备登录后自动载入。清空也会同步；同步失败不会自动覆盖。' : '临时记忆，离开私教页后清空。'}}保存的偏好可供模型使用，开启云端推理时会发给云端模型。本地规则不使用记忆。请勿填写敏感信息。</p>
+      <textarea aria-label="训练偏好" v-model="draftNote" maxlength="240" rows="3" :disabled="memoryBusy" placeholder="例如，每周四练，优先练肩，喜欢简短回答" @input="status=''"></textarea>
+      <div><button v-if="memoryKey && legacy" type="button" class="import-memory" :disabled="memoryBusy || revision===null" @click="importLegacy">复制浏览器旧记忆</button></div>
+      <div><button type="button" class="save-memory" @click="saveNote()" :disabled="memoryBusy || (!!memoryKey && revision===null) || !draftNote.trim()">保存记忆</button>
+      <button type="button" class="clear-memory" @click="saveNote(true)" :disabled="memoryBusy || (!!memoryKey && revision===null)">清空</button>
+      <button v-if="memoryKey" type="button" class="reload-memory" :disabled="memoryBusy" @click="loadMemory()">重新载入</button>
       <span role="status">{{status}} {{draftNote.length}}/240</span></div>
     </details>
     <details class="memory samples" ref="reviewPanel">

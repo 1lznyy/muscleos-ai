@@ -52,7 +52,7 @@ execution, not a guarantee that prose is correct.
 
 ## Verification
 
-- 85 automated tests; V8 line coverage 95.82%, branch coverage 92.29%.
+- 93 automated tests; V8 line coverage 96.08%, branch coverage 92.29%.
 - Unit tests exercise deterministic metrics, argument validation, tool IDs,
   failure paths, deadlines and account isolation with a mock inference provider.
 - Integration tests exercise route selection, profile reload, Back navigation,
@@ -61,18 +61,18 @@ execution, not a guarantee that prose is correct.
 - **Not tested:** live cloud model quality, latency, provider quota/availability
   or successful inference in the updated production deployment. Automated tests are not a model accuracy benchmark. See [cloud evaluation](cloud-eval.md).
 
-## Existing Worker deployment (no database migration required)
+## Existing Worker deployment (v1.0 migrations required)
 
 Existing D1 binding remains unchanged. After authenticating in the account
-that owns muscleos-ai, run the existing Deploy-Online.cmd from the updated
-repository. It installs locked dependencies, runs coverage/build and deploys
-to the existing Worker. Alternatively:
+that owns muscleos-ai, apply the additive migrations to its existing D1 before
+deploying the updated Worker. Do not recreate the database. Use:
 
 ```powershell
 npm.cmd ci
 npm.cmd run test:coverage
 npm.cmd run build
 npm.cmd run cloud:check
+npx.cmd wrangler d1 migrations apply DB --remote
 npx.cmd wrangler deploy
 ```
 
@@ -96,7 +96,7 @@ The review runs get_training_volume and get_muscle_volume in the browser. Select
 
 ## Coach memory
 
-Explicitly saved notes accompany model requests. Storage is per account in this browser, in memory only for guests. Local rules ignore notes. Clearing a note does not recall earlier requests.
+Memory v2 stores explicitly saved preferences per authenticated account in D1 (SQLite for the local server). Signing into the same deployed site on another device loads the saved note. Revision-based writes prevent stale overwrites; guests retain only temporary page memory. Local rules ignore notes. Clearing is synchronized but does not recall earlier model requests. See the [Memory v2 implementation and verification guide](memory.md).
 
 ## RAG · [检索实战指南](rag.md)
 

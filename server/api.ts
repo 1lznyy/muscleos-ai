@@ -1,5 +1,6 @@
 import { retrieve, guidance, hybridRetrieve } from '../shared/rag.ts'
 import { Hono } from 'hono'
+import { usernameOf, validPassword, makeCredential, passwordMatches, type Credential } from './password.ts'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { dayAt, exercises, isEntry, initial, validProfile } from '../shared/training.ts'
@@ -62,6 +63,12 @@ function samples(id: string): Statement[] {
   return steps
 }
 type Identity = { owner: string; guest: boolean }
+type CoachMemory = { note: string; revision: number; updatedAt: number | null }
+const emptyMemory: CoachMemory = { note:'', revision:0, updatedAt:null }
+async function readMemory(db:Store, owner:string):Promise<CoachMemory> {
+  const [row] = await db.query<CoachMemory>('SELECT note,revision,updated_at AS updatedAt FROM coach_memory WHERE owner=?',owner)
+  return row ?? emptyMemory
+}
 export function createApp(db: Store, local = false, developmentOrigins: readonly string[] = [], cloud?: Inference) {
   const app = new Hono<{ Variables: { identity: Identity; token: string; cookie: string } }>()
   app.use('/api/*', bodyLimit({ maxSize: 12288 }))
@@ -94,7 +101,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
   app.post('/api/auth', async (c) => {
     const payload = await c.req.json().catch(() => null)
     const mode = payload?.mode
-    if (!['login', 'register', 'guest'].includes(mode)) return c.json({ error: '操作无效' }, 400)
+    if (!['login', 'register', 'guest','password-register','password-login','bind','password-change'].includes(mode)) return c.json({ error: '操作无效' }, 400)
     const guest = mode === 'guest'
     const now = Date.now()
     const seconds = guest ? 7200 : 604800
@@ -107,13 +114,51 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
     ]
     let owner = crypto.randomUUID() as string
     const key = mode === 'register' ? secret() : null
-    if (mode === 'login') {
+    let sessionGuard: Statement|null=null
+    if (['password-register','password-login','bind','password-change'].includes(mode)) {
+      const username=usernameOf(payload.username)
+      if(!username || !validPassword(payload.password))return c.json({error:'用户名为 3–24 位字母、数字或下划线；密码为 12–128 位字符'},400)
+      const [existing]=await db.query<Credential & {owner:string}>('SELECT * FROM account_credentials WHERE username=?',username)
+      if(mode==='password-login'||mode==='password-change'){
+        if(!await passwordMatches(payload.password,existing))return c.json({error:'用户名或密码错误'},401)
+        owner=existing.owner
+        if(mode==='password-change'){
+          if(!validPassword(payload.newPassword)||payload.newPassword===payload.password)return c.json({error:'请输入不同的新密码（12–128 位）'},400)
+          const next=await makeCredential(username,payload.newPassword)
+          // Guard all writes with the verified old hash; the new hash is unique to this request.
+          steps.push(['UPDATE account_credentials SET salt=?,password_hash=?,algorithm=? WHERE owner=? AND password_hash=?',next.salt,next.password_hash,next.algorithm,owner,existing.password_hash])
+          steps.push(['DELETE FROM sessions WHERE owner=? AND EXISTS(SELECT 1 FROM account_credentials WHERE owner=? AND password_hash=?)',owner,owner,next.password_hash])
+          sessionGuard=['SELECT 1 FROM account_credentials WHERE owner=? AND password_hash=?',owner,next.password_hash]
+        }else sessionGuard=['SELECT 1 FROM account_credentials WHERE owner=? AND password_hash=?',owner,existing.password_hash]
+      }else{
+        if(existing)return c.json({error:'用户名不可用'},409)
+        if(mode==='bind'){
+          if(typeof payload.key!=='string'||!/^[a-f0-9]{48}$/.test(payload.key))return c.json({error:'登录码无效或已迁移'},401)
+          const oldHash=await digest(payload.key)
+          const [old]=await db.query<{id:string}>('SELECT id FROM accounts WHERE key_hash=? AND expires IS NULL',oldHash)
+          if(!old)return c.json({error:'登录码无效或已迁移'},401)
+          owner=old.id
+          const credential=await makeCredential(username,payload.password)
+          // Unique owner and username constrain concurrent binding. Retire the code and old sessions atomically.
+          steps.push(['INSERT INTO account_credentials(owner,username,salt,password_hash,algorithm) VALUES(?,?,?,?,?)',owner,credential.username,credential.salt,credential.password_hash,credential.algorithm])
+          steps.push(['UPDATE accounts SET key_hash=NULL WHERE id=?',owner],['DELETE FROM sessions WHERE owner=?',owner])
+          sessionGuard=['SELECT 1 FROM account_credentials WHERE owner=? AND password_hash=?',owner,credential.password_hash]
+        }else{
+          const profile={...initial,name:payload.name,includeDemo:false}
+          if(!validProfile(profile))return c.json({error:'请输入 1 至 16 个字符的昵称'},400)
+          const credential=await makeCredential(username,payload.password)
+          steps.push(['INSERT INTO accounts(id,key_hash,profile,expires) VALUES(?,NULL,?,NULL)',owner,JSON.stringify(profile)])
+          steps.push(['INSERT INTO account_credentials(owner,username,salt,password_hash,algorithm) VALUES(?,?,?,?,?)',owner,credential.username,credential.salt,credential.password_hash,credential.algorithm])
+        }
+      }
+    } else if (mode === 'login') {
       const [match] = await db.query<{ id: string }>(
         'SELECT id FROM accounts WHERE key_hash=?',
         await digest(String(payload.key ?? '')),
       )
       if (!match) return c.json({ error: '登录码无效，请确认使用的是同一环境的登录码。' }, 401)
       owner = match.id
+      sessionGuard=['SELECT 1 FROM accounts WHERE id=? AND key_hash=?',owner,await digest(String(payload.key ?? ''))]
     } else {
       const profile = { ...initial, name: guest ? '体验用户' : payload.name, includeDemo: guest }
       if (!validProfile(profile)) return c.json({ error: '请输入 1 至 16 个字符的昵称' }, 400)
@@ -126,13 +171,17 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       ])
       if (guest) steps.push(...samples(owner))
     }
-    steps.push([
-      'INSERT INTO sessions(token_hash,owner,expires) VALUES(?,?,?)',
-      await digest(token),
-      owner,
-      expiry,
-    ])
-    await db.batch(steps)
+    const tokenHash=await digest(token)
+    steps.push(sessionGuard
+      ? ['INSERT INTO sessions(token_hash,owner,expires) SELECT ?,?,? WHERE EXISTS('+sessionGuard[0]+')',tokenHash,owner,expiry,...sessionGuard.slice(1)]
+      : ['INSERT INTO sessions(token_hash,owner,expires) VALUES(?,?,?)',tokenHash,owner,expiry])
+    try{await db.batch(steps)}catch(error){
+      if((mode==='bind'||mode==='password-register') && /unique constraint/i.test(String(error)))
+        return c.json({error:'用户名已被使用或旧账号已经迁移'},409)
+      throw error
+    }
+    if(sessionGuard && !(await db.query('SELECT 1 FROM sessions WHERE token_hash=?',tokenHash)).length)
+      return c.json({error:'账号凭证已更新，请重新登录'},401)
     setCookie(c, c.get('cookie'), token, {
       path: '/',
       maxAge: seconds,
@@ -152,6 +201,25 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
     deleteCookie(c, c.get('cookie'), { path: '/' })
     return c.json({ ok: true })
   })
+  app.get('/api/coach/memory', async c => {
+    const {owner,guest}=c.get('identity')
+    if(guest)return c.json({error:'访客记忆仅在当前页面有效'},403)
+    return c.json(await readMemory(db,owner))
+  })
+  app.put('/api/coach/memory', async c => {
+    const {owner,guest}=c.get('identity')
+    if(guest)return c.json({error:'访客记忆仅在当前页面有效'},403)
+    const body=await c.req.json().catch(()=>null)
+    if(!body || typeof body.note!=='string' || body.note.length>240 || !Number.isSafeInteger(body.revision) || body.revision<0)
+      return c.json({error:'记忆格式错误'},400)
+    const note=body.note.trim(), now=Date.now()
+    // Atomic compare-and-swap. An empty note remains versioned; no stale resurrection.
+    const changed=body.revision===0
+      ? await db.query<CoachMemory>('INSERT INTO coach_memory(owner,note,revision,updated_at) VALUES(?,?,1,?) ON CONFLICT(owner) DO NOTHING RETURNING note,revision,updated_at AS updatedAt',owner,note,now)
+      : await db.query<CoachMemory>('UPDATE coach_memory SET note=?,revision=revision+1,updated_at=? WHERE owner=? AND revision=? RETURNING note,revision,updated_at AS updatedAt',note,now,owner,body.revision)
+    if(!changed.length)return c.json({error:'记忆已在其他设备更新，请重新载入'},412)
+    return c.json(changed[0])
+  })
   app.post('/api/coach', async (c) => {
     const body = await c.req.json().catch(() => null)
     if (
@@ -161,7 +229,12 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       body.question.length > 400
     )
       return c.json({ error: '问题格式错误' }, 400)
-    const memory = typeof body.memory === 'string' ? body.memory.trim().slice(0,240) : ''
+    // Registered accounts use the authoritative server note; stale clients cannot override it.
+    // Guests may supply their explicitly saved ephemeral note with this request.
+    const identity=c.get('identity')
+    const memory = identity.guest
+      ? (typeof body.memory === 'string' ? body.memory.trim().slice(0,240) : '')
+      : (body.cloud === true && cloud || local ? (await readMemory(db,identity.owner)).note : '')
     let passages = retrieve(body.question)
     const coachQuestion = memory || passages.length ? JSON.stringify({ currentQuestion: body.question.trim(), userPreferences: memory, passages }) : body.question.trim()
     if (body.cloud === true && cloud) {

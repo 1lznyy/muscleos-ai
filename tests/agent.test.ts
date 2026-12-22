@@ -174,3 +174,30 @@ test('authenticated cloud failure still runs one independent embedding and retur
   expect(JSON.stringify(log.mock.calls)).not.toContain('多挂点铁')
  }finally{log.mockRestore();db.close()}
 })
+test('正式账号模型只使用服务端已保存偏好，跨账号与访客独立',async()=>{
+ const db=new DatabaseSync(':memory:')
+ try{
+  const run=vi.fn(async(_model:string,input:Record<string,unknown>)=>input.tool_choice==='required'?completion({tool_calls:[call()]}):completion({content:'核对完成'}))
+  const app=createApp(sqlite(db,()=>{}),false,[],run)
+  async function open(mode='register',key=''){
+   const result=await app.request('/api/auth',{method:'POST',headers:{'x-muscle-client':'4'},body:JSON.stringify({mode,key,name:'测试'})})
+   const data=await result.json()
+   const headers={cookie:result.headers.get('set-cookie')!.split(';')[0],'x-muscle-client':'4','x-muscle-owner':data.owner,'content-type':'application/json'}
+   return {key:data.key,request:(path:string,body:unknown,method='POST')=>app.request(path,{method,headers,body:JSON.stringify(body)})}
+  }
+  const a=await open(), b=await open(), guest=await open('guest')
+  await a.request('/api/coach/memory',{note:'肩部优先记忆',revision:0},'PUT')
+  const second=await open('login',a.key)
+  await second.request('/api/coach',{question:'分析本周',cloud:true,memory:'伪造过期偏好'})
+  expect(JSON.stringify(run.mock.calls[0][1])).toContain('肩部优先记忆')
+  expect(JSON.stringify(run.mock.calls[0][1])).not.toContain('伪造过期偏好')
+  await b.request('/api/coach',{question:'分析本周',cloud:true})
+  expect(JSON.stringify(run.mock.calls[2][1])).not.toContain('肩部优先记忆')
+  await a.request('/api/coach/memory',{note:'',revision:1},'PUT')
+  await second.request('/api/coach',{question:'分析本周',cloud:true,memory:'肩部优先记忆'})
+  expect(JSON.stringify(run.mock.calls[4][1])).not.toContain('肩部优先记忆')
+  await guest.request('/api/coach',{question:'分析本周',cloud:true,memory:'访客临时偏好'})
+  expect(JSON.stringify(run.mock.calls[6][1])).toContain('访客临时偏好')
+  expect(db.prepare('SELECT count(*) n FROM coach_memory').get()?.n).toBe(1)
+ }finally{db.close()}
+})

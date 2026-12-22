@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 echo MuscleOS AI - deploy latest release to the existing Worker
 echo Target: https://muscleos-ai.1lznyy.workers.dev/
-echo Database: muscleos-db (existing D1; no migrations or data import)
+echo Database: muscleos-db (existing D1; additive migrations 0003 and 0004)
 where node >nul 2>&1 || goto failed
 where npm.cmd >nul 2>&1 || goto failed
 if not exist src\ImportPanel.vue goto failed
@@ -26,7 +26,10 @@ if errorlevel 1 goto failed
 :ready
 call node_modules\.bin\wrangler.cmd d1 migrations list muscleos-db --remote
 if errorlevel 1 goto failed
-echo Deploying the new build. Existing D1 user records are not modified by this script.
+echo Applying additive migrations to the existing D1.
+call node_modules\.bin\wrangler.cmd d1 migrations apply DB --remote
+if errorlevel 1 goto failed
+echo Deploying the new build. Existing D1 user records are preserved.
 call node_modules\.bin\wrangler.cmd deploy
 if errorlevel 1 goto failed
 echo Deployment command succeeded. Check the public URL below.

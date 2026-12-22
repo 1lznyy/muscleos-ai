@@ -341,3 +341,111 @@ test('Ollama 安装 BGE-M3 时本机知识检索传入模型，错误时降级',
     expect(await (await request()).json()).toMatchObject({knowledgeMethod:'keyword_fallback',passages:[]})
   }finally{vi.unstubAllGlobals();db.close()}
 })
+
+test('账号记忆跨会话、跨服务持久化，清空与版本冲突原子处理',async()=>{
+ const db=new DatabaseSync(':memory:')
+ try {
+  const a=await client(db), b=await client(db,'login',a.key), other=await client(db)
+  const get=async (x:typeof a)=>(await x.request('/api/coach/memory')).json()
+  const put=(x:typeof a,note:unknown,revision:unknown)=>x.request('/api/coach/memory',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({note,revision,owner:other.owner})})
+  expect(await get(a)).toMatchObject({note:'',revision:0})
+  expect(await (await put(a,'肩部优先',0)).json()).toMatchObject({note:'肩部优先',revision:1})
+  expect(await get(b)).toMatchObject({note:'肩部优先',revision:1})
+  expect(await get(other)).toMatchObject({note:'',revision:0})
+  expect((await put(b,'过期写入',0)).status).toBe(412)
+  const concurrent=await Promise.all([put(a,'设备A',1),put(b,'设备B',1)])
+  expect(concurrent.map(x=>x.status).sort()).toEqual([200,412])
+  const current=await get(a)
+  expect(current.revision).toBe(2)
+  expect(await (await put(a,'',2)).json()).toMatchObject({note:'',revision:3})
+  expect((await put(b,'不应恢复',2)).status).toBe(412)
+  expect(await get(b)).toMatchObject({note:'',revision:3})
+  await a.request('/api/auth',{method:'DELETE'})
+  expect(await get(await client(db,'login',a.key))).toMatchObject({note:'',revision:3})
+ }finally{db.close()}
+})
+test('记忆接口拒绝未登录、访客、无效格式及伪造账号头',async()=>{
+ const db=new DatabaseSync(':memory:')
+ try{
+  const a=await client(db),guest=await client(db,'guest')
+  expect((await service(db).request('/api/coach/memory')).status).toBe(401)
+  expect((await guest.request('/api/coach/memory')).status).toBe(403)
+  const put=(x:typeof a,body:unknown,headers:Record<string,string>={})=>x.request('/api/coach/memory',{method:'PUT',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)})
+  expect((await put(guest,{note:'test',revision:0})).status).toBe(403)
+  for(const body of [null,{note:1,revision:0},{note:'x'.repeat(241),revision:0},{note:'x',revision:-1},{note:'x',revision:1.5}])
+    expect((await put(a,body)).status).toBe(400)
+  expect((await put(a,{note:'x',revision:0},{'x-muscle-owner':guest.owner})).status).toBe(409)
+  expect(db.prepare('SELECT count(*) n FROM coach_memory').get()?.n).toBe(0)
+ }finally{db.close()}
+})
+test('新增记忆表迁移可重复执行，旧账户和训练数据保留',async()=>{
+ const {readFileSync}=await import('node:fs')
+ const db=new DatabaseSync(':memory:')
+ try{
+  db.exec('PRAGMA foreign_keys=ON')
+  db.exec(readFileSync('migrations/0001_accounts.sql','utf8'))
+  db.exec(readFileSync('migrations/0002_training.sql','utf8'))
+  db.prepare('INSERT INTO accounts(id,profile) VALUES(?,?)').run('existing',JSON.stringify(initial))
+  db.prepare('INSERT INTO entries(owner,day,exercise,kg,reps,sets,demo) VALUES(?,?,?,?,?,?,?)').run('existing','2026-12-22','杠铃卧推',80,6,3,0)
+  sqlite(db,()=>{});sqlite(db,()=>{})
+  expect(db.prepare('SELECT id FROM accounts').get()?.id).toBe('existing')
+  expect(db.prepare('SELECT kg FROM entries').get()?.kg).toBe(80)
+  expect(db.prepare('SELECT count(*) n FROM coach_memory').get()?.n).toBe(0)
+ }finally{db.close()}
+})
+
+test('v1 密码注册、大小写用户名、哈希存储、跨设备同步、修改密码及撤销旧会话',async()=>{
+ const db=new DatabaseSync(':memory:')
+ const api=service(db)
+ const auth=(body:unknown)=>api.request('/api/auth',{method:'POST',headers:{'x-muscle-client':'4'},body:JSON.stringify(body)})
+ const password='a unique long passphrase!'
+ const registration={mode:'password-register',username:'Lift_User',password,name:'训练者'}
+ try{
+  expect((await auth({...registration,username:'bad name'})).status).toBe(400)
+  expect((await auth({...registration,password:'short'})).status).toBe(400)
+  expect((await auth({...registration,name:''})).status).toBe(400)
+  const res=await auth(registration);expect(res.status).toBe(200)
+  const me=await res.json(), cookie=res.headers.get('set-cookie')!.split(';')[0]
+  const row=db.prepare('SELECT * FROM account_credentials').get()!
+  expect(row.username).toBe('lift_user');expect(row.password_hash).not.toBe(password);expect(String(row.salt)).toHaveLength(32)
+  expect((await auth({...registration,username:'lift_user'})).status).toBe(409)
+  expect((await auth({mode:'password-login',username:'unknown',password})).status).toBe(401)
+  expect((await auth({mode:'password-login',username:'lift_user',password:'wrong long password'})).status).toBe(401)
+  const headers={'x-muscle-client':'4','x-muscle-owner':me.owner,cookie,'content-type':'application/json'}
+  expect((await api.request('/api/coach/memory',{method:'PUT',headers,body:JSON.stringify({note:'跨设备偏好',revision:0})})).status).toBe(200)
+  const second=await auth({mode:'password-login',username:'LIFT_USER',password});expect(second.status).toBe(200)
+  expect((await second.json()).owner).toBe(me.owner)
+  const otherCookie=second.headers.get('set-cookie')!.split(';')[0]
+  expect(await (await api.request('/api/coach/memory',{headers:{cookie:otherCookie}})).json()).toMatchObject({note:'跨设备偏好'})
+  expect((await auth({mode:'password-change',username:'lift_user',password,newPassword:password})).status).toBe(400)
+  const changed=await auth({mode:'password-change',username:'lift_user',password,newPassword:'another long password!'})
+  expect(changed.status).toBe(200)
+  expect((await api.request('/api/auth',{headers:{cookie}})).status).toBe(401)
+  expect((await api.request('/api/auth',{headers:{cookie:otherCookie}})).status).toBe(401)
+  expect((await auth({mode:'password-login',username:'lift_user',password})).status).toBe(401)
+  expect((await auth({mode:'password-login',username:'lift_user',password:'another long password!'})).status).toBe(200)
+ }finally{db.close()}
+},20000)
+
+test('旧登录码绑定原 owner、保留训练和记忆、撤销登录码及会话，拒绝重复迁移',async()=>{
+ const db=new DatabaseSync(':memory:')
+ try{
+  const a=await client(db)
+  await a.request('/api/workouts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({exercise:'杠铃卧推',kg:80,reps:6,sets:4})})
+  await a.request('/api/coach/memory',{method:'PUT',body:JSON.stringify({note:'旧账号偏好',revision:0})})
+  const api=service(db), auth=(body:unknown)=>api.request('/api/auth',{method:'POST',headers:{'x-muscle-client':'4'},body:JSON.stringify(body)})
+  const payload={mode:'bind',username:'migration_user',password:'new strong passphrase!',key:a.key}
+  expect((await auth({...payload,key:'bad'})).status).toBe(401)
+  const results=await Promise.all([auth(payload),auth({...payload,username:'migration_other'})])
+  expect(results.map(r=>r.status).sort()).toEqual([200,409])
+  const success=results.find(r=>r.ok)!
+  expect((await success.json()).owner).toBe(a.owner)
+  const cookie=success.headers.get('set-cookie')!.split(';')[0]
+  expect((await a.request('/api/auth')).status).toBe(401)
+  expect((await client(db,'login',a.key)).init.status).toBe(401)
+  expect((await auth({...payload,username:'migration_third'})).status).toBe(401)
+  expect(await (await api.request('/api/workouts',{headers:{cookie}})).json()).toMatchObject({rows:[{kg:80,reps:6,sets:4}]})
+  expect(await (await api.request('/api/coach/memory',{headers:{cookie}})).json()).toMatchObject({note:'旧账号偏好'})
+  expect(db.prepare('SELECT key_hash FROM accounts WHERE id=?').get(a.owner)?.key_hash).toBeNull()
+ }finally{db.close()}
+},20000)

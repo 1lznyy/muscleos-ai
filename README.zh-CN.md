@@ -1,12 +1,12 @@
-# MuscleOS AI · 力量训练分析与进阶追踪
+# MuscleOS AI v1.0.0 · 力量训练分析与进阶追踪
 
-[English](README.md) · [两分钟演示（早期界面）](docs/demo/MuscleOS-Demo.mp4) · [技术案例](docs/engineering.md) · [早期组件覆盖率](docs/coverage.md)
+[English](README.md) · [两分钟 v1.0 演示](docs/demo/MuscleOS-v1-Demo.mp4) · [设计报告](docs/design-report-v1.pdf) · [版本说明](CHANGELOG.md) · [技术案例](docs/engineering.md) · [v1.0 验收记录](docs/verification-v1.md) · [早期组件覆盖率](docs/coverage.md)
 
 [在线体验](https://muscleos-ai.1lznyy.workers.dev/) · [源码仓库](https://github.com/1lznyy/muscleos-ai)
 
 项目用于记录力量训练、审查训练分布并核对进阶条件。点击“一键体验”即可使用独立的访客空间。查看一周的总容量后，选择人体图中的胸部，可以看到具体的卧推记录。
 
-![训练总览](docs/screenshots/overview.png)
+![训练总览](docs/screenshots/v1-overview.png)
 
 ## 训练复盘与 AI 私教
 
@@ -42,7 +42,7 @@ node .\local-build\launch.mjs
 4. 打开力量纪录并选择个人记录。80 kg 做 6 次对应 96 kg 的估算值。
 5. 在 AI 私教页询问“卧推可以加重吗”。查看回答依据，最后退出体验，清理本次临时访客。
 
-访客有效期两小时。个人账号使用首次展示的登录码，该码可重复使用，请私下保管。云端和本机使用各自的账号与数据库。
+访客有效期两小时。v1.0 默认用户名密码登录，旧账号由「旧登录码迁移」一次性绑定，迁移成功后停用旧码、保留原账号 ID 与全部训练记录。支持验证原密码后修改密码。当前未提供邮箱找回，请保管密码。云端和本机使用各自的账号与数据库。详见 [认证设计](docs/auth.md)。
 
 ## 架构与实现
 
@@ -62,7 +62,7 @@ Vue 的 HeatPanel.vue 通过 DOM 属性传入分组计数和当前选择。Muscl
 - shared/training.ts 负责输入校验、日期归属、容量汇总与周报。
 - shared/performance.ts 负责十四天计划、力量估算和同重量进阶。
 - server/api.ts 验证会话与账号归属，提供训练、周期、体重与档案接口。
-- migrations 建立 accounts、sessions、entries、cycles、weigh_ins 五张表。
+- migrations 建立 accounts、sessions、entries、cycles、weigh_ins、coach_memory、account_credentials 七张表。
 
 ## 私教模式
 
@@ -72,7 +72,7 @@ Vue 的 HeatPanel.vue 通过 DOM 属性传入分组计数和当前选择。Muscl
 
 ## 测试与局限
 
-Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 85 项测试通过，全范围语句 93.07%、分支 92.29%、函数 90.42%、行 95.82%。前端行覆盖率 93.59%。部分入口、模型和平台适配使用测试替身。
+Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 93 项测试通过，全范围语句 93.10%、分支 92.29%、函数 90.26%、行 96.08%。前端行覆盖率 93.79%。部分入口、模型和平台适配使用测试替身。
 
 只按主练肌群累计组数，无法反映所有协同肌贡献。力量估算只处理 1 至 10 次重复。手机视口检查不能代替真机回归。
 
@@ -103,13 +103,13 @@ npx.cmd wrangler deploy
 
 个人档案支持记录历史体重、身高、年龄和性别，采用 Mifflin–St Jeor 公式估算静息能量消耗。该数值不含活动消耗，优先使用最新称重。
 
-线上部署沿用原 Worker 与 D1。已有两项迁移时不需要重新创建数据库或执行迁移。个人训练记录、登录凭证不可进入公开仓库。
+线上部署沿用原 Worker 与 D1。升级 v1.0 必须先应用 0003（记忆）与 0004（凭证）的增量迁移，再部署 Worker；不需要重建数据库。个人训练记录、登录凭证不可进入公开仓库。
 
 [历史版本说明](README.history.md)
 
 ## Coach memory
 
-私教记忆需手动保存。偏好按账号保存在当前浏览器，访客仅在当前页面有效。模型请求携带已保存的偏好，规则引擎不读取。
+Memory v2 将手动保存的偏好存入 D1（本机服务使用 SQLite），同一公网账号跨设备登录后自动读取。使用版本号防止旧设备覆盖新记忆；清空也会同步。访客仅在当前页面有效。旧浏览器偏好由用户确认后迁移，规则引擎不读取记忆。详见 [云端记忆实现及验收](docs/memory.md)。
 
 ## RAG · [检索实战指南](docs/rag.md)
 

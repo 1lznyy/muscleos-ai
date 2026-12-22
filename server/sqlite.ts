@@ -8,6 +8,8 @@ export function sqlite(db: DatabaseSync, writeKey: (key: string) => void): Store
   db.exec('PRAGMA foreign_keys=ON')
   db.exec(readFileSync('migrations/0001_accounts.sql', 'utf8'))
   db.exec(readFileSync('migrations/0002_training.sql','utf8'))
+  db.exec(readFileSync('migrations/0003_coach_memory.sql','utf8'))
+  db.exec(readFileSync('migrations/0004_account_credentials.sql','utf8'))
   function transact(fn: () => void) {
     db.exec('BEGIN IMMEDIATE')
     try {
