@@ -3,6 +3,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { dayAt, exercises, isEntry, initial, validProfile } from '../shared/training.ts'
 import { validDay, validCycle } from '../shared/performance.ts'
+import { runCoachAgent, type Inference } from './agent.ts'
+import type { Training, Profile } from '../shared/training.ts'
 import type { Store, Statement } from './storage.ts'
 
 const hex = (bytes: Uint8Array) =>
@@ -59,7 +61,7 @@ function samples(id: string): Statement[] {
   return steps
 }
 type Identity = { owner: string; guest: boolean }
-export function createApp(db: Store, local = false, developmentOrigins: readonly string[] = []) {
+export function createApp(db: Store, local = false, developmentOrigins: readonly string[] = [], cloud?: Inference) {
   const app = new Hono<{ Variables: { identity: Identity; token: string; cookie: string } }>()
   app.use('/api/*', bodyLimit({ maxSize: 12288 }))
   app.use('/api/*', async (c, next) => {
@@ -158,6 +160,19 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       body.question.length > 400
     )
       return c.json({ error: '问题格式错误' }, 400)
+    if (body.cloud === true && cloud) {
+      const { owner } = c.get('identity')
+      const [account] = await db.query<{ profile: string }>('SELECT profile FROM accounts WHERE id=?', owner)
+      const profile: Profile = JSON.parse(account.profile)
+      const today = dayAt()
+      const rows = await db.query<Training>(
+        'SELECT id,day,exercise,kg,reps,sets,demo FROM entries WHERE owner=? AND day>=? AND day<=? AND (demo=0 OR ?=1) ORDER BY day DESC,id DESC',
+        owner, dayAt(-59, Date.parse(today)), today, profile.includeDemo ? 1 : 0,
+      )
+      const context = Array.isArray(body.context) ? body.context.filter((q: unknown): q is string => typeof q === 'string').slice(-2).map((q: string) => q.slice(0,400)) : []
+      const result = await runCoachAgent(cloud, body.question.trim(), context, rows, today)
+      return c.json(result ?? { answer: null, reason: 'cloud_unavailable' })
+    }
     if (!local) return c.json({ answer: null })
     try {
       const signal = AbortSignal.timeout(25000)
@@ -165,7 +180,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       const models = (await (await fetch(base + 'tags', { signal })).json()) as {
         models: { name: string }[]
       }
-      const model = models.models.find((m) => /^qwen2\.5:(3b|7b)$/.test(m.name))?.name
+      const model = models.models.find(m=>m.name==='qwen2.5:7b')?.name ?? models.models.find(m=>m.name==='qwen2.5:3b')?.name
       if (!model) return c.json({ answer: null })
       const res = await fetch(base + 'chat', {
         signal,
@@ -195,7 +210,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       if (!res.ok) throw Error()
       const value = (await res.json()) as { message: { content: string } }
       const text = value.message.content.trim()
-      return c.json({ answer: text || null, model })
+      return c.json({ answer: text || null, model, provider: 'Ollama' })
     } catch {
       return c.json({ answer: null })
     }
@@ -294,6 +309,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       cycle: cycle ? JSON.parse(cycle.plan) : null,
       weights,
       today: dayAt(),
+      cloudCoach: !!cloud,
       profile: JSON.parse(account.profile),
       rows,
       owner,

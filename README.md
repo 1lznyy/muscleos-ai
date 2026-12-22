@@ -6,7 +6,7 @@
 
 [Live demo](https://muscleos-ai.1lznyy.workers.dev/) · [2-minute walkthrough (earlier UI)](docs/demo/MuscleOS-Demo.mp4) · [Engineering notes](docs/engineering.md) · [中文说明](README.zh-CN.md)
 
-TypeScript · Vue 3 · React 19 · Web Components · Hono · Cloudflare Workers + D1
+TypeScript · Vue 3 · Vue Router · React 19 · Hono · Cloudflare Workers + D1 · Workers AI
 
 </div>
 
@@ -14,9 +14,15 @@ TypeScript · Vue 3 · React 19 · Web Components · Hono · Cloudflare Workers 
 
 **What should change after four sets of six on the bench press?** MuscleOS connects the answer to the exact sets a lifter logged. The dashboard tracks weekly volume, the muscle map filters the log, and a progression rule checks whether the same load was completed on two separate training days.
 
-The public demo uses transparent training rules. The local edition optionally runs Qwen through Ollama for explanations. The interface is in Simplified Chinese.
+MuscleOS uses transparent training rules, with an opt-in cloud coaching Agent in this release and optional local Qwen through Ollama. The cloud Agent is active only after deploying this version with the Workers AI binding; the public URL may still serve an earlier build. The interface is in Simplified Chinese.
 
-## Latest update
+## Latest update · Agent & navigation
+
+- **Vue Router:** nine independently addressable hash routes; direct links, reload and browser Back/Forward preserve the shared training workspace.
+- **Cloud coaching:** opt-in GLM-4.7-Flash via Workers AI. Native tool calls return deterministic, account-scoped metrics; the UI displays the model and actual tool trace. No API key in browser code.
+- **Bounded read-only tools:** training volume, muscle distribution, strength trend, training history and plateau analysis. Schema validation, two inference rounds, at most three tools, 25-second timeout, rule fallback and IP rate limit. Training plans still require explicit confirmation.
+- [Agent architecture, evaluation and deployment notes](docs/agent.md).
+
 
 - **Exercise library:** 168 actions in 11 browsing categories, with subregion and equipment filters, selected shortcuts, personal training-frequency ordering and device-local favorites. The original six analytics groups are unchanged.
 - Original anatomical thumbnails indicate muscle focus, not exercise technique.
@@ -53,6 +59,8 @@ Open the [live demo](https://muscleos-ai.1lznyy.workers.dev/) and choose **一�
 | Avoid counting split entries as two sessions | Group by training date before comparing completed sets at the same load. | [Progression rules](shared/performance.ts) |
 | Keep guest records private | Resolve ownership on the server and scope writes by account and record ID. Reject stale-tab writes after account changes. | [API](server/api.ts) · [Isolation tests](tests/api.test.ts) |
 | Run locally and on the edge | Use one Hono application with adapters for SQLite and D1. | [Store](server/storage.ts) · [Worker](server/worker.ts) |
+| Support shareable pages without duplicating state | Vue Router hash navigation drives the same authenticated shell. | [Routes](src/router.ts) |
+| Ground cloud coaching in logged metrics | Bounded tool calling; ownership resolved independently of model or client request. | [Agent](server/agent.ts) · [Tests](tests/agent.test.ts) |
 | Keep coaching available without a model | Compute the summary first, label the answer source and require confirmation before applying a plan. | [Coach](src/CoachChat.vue) · [Rules](shared/coach.ts) |
 
 [Read the case study](docs/engineering.md) for the component lifecycle, a two-session isolation experiment, and a proposed evaluation of model explanations.
@@ -71,14 +79,14 @@ The body map assigns each exercise to one primary muscle group. It shows trainin
 
 Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The catalog was also checked for combined filters, nested picker selection, saved workouts after reload, and horizontal overflow. The figures below are local test results, not a claim of production uptime.
 
-**45 tests passed** in the release build. The suite covers component interaction, API behavior, persistence, and runtime adapters.
+**60 tests passed** in the Agent/router release. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. Live cloud inference is not yet validated.
 
 | V8 coverage | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 93.71% | 92.80% | 91.11% | 96.00% |
-| Frontend | 92.34% | 92.03% | 90.96% | 94.59% |
+| All included files | 94.14% | 93.04% | 91.37% | 96.36% |
+| Frontend | 92.21% | 92.21% | 90.96% | 94.83% |
 
-[Coverage screenshot](docs/screenshots/coverage.png) · [Per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
+[Earlier coverage screenshot](docs/screenshots/coverage.png) · [Earlier per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
 
 ## Run locally
 

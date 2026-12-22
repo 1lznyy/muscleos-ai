@@ -1,0 +1,65 @@
+import { expect, test, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createMemoryHistory } from 'vue-router'
+import { makeRouter, pagePaths, pageIndex } from '../src/router'
+import App from '../src/App.vue'
+import CoachChat from '../src/CoachChat.vue'
+import { initial } from '../shared/training'
+
+test('九个独立路径，未知地址自动进入总览', async () => {
+  const router = makeRouter(createMemoryHistory())
+  for (const [index,path] of pagePaths.entries()) {
+    await router.push(path)
+    expect(pageIndex(router.currentRoute.value.path)).toBe(index)
+  }
+  await router.push('/not-a-page')
+  expect(router.currentRoute.value.path).toBe('/dashboard')
+  expect(pageIndex('/unknown')).toBe(0)
+})
+test('直接打开档案正确加载、导航及后退维持页面与数据', async () => {
+  const router = makeRouter(createMemoryHistory())
+  await router.push('/profile')
+  const fetcher = vi.fn().mockResolvedValue(Response.json({today:'2026-12-22',rows:[],profile:{...initial,name:'路由测试'},cloudCoach:true}))
+  vi.stubGlobal('fetch',fetcher)
+  const scroll = vi.spyOn(window,'scrollTo').mockImplementation(()=>{})
+  const w = mount(App,{global:{plugins:[router]},attachTo:document.body})
+  try {
+    await flushPromises()
+    expect((w.get('[name=nickname]').element as HTMLInputElement).value).toBe('路由测试')
+    await w.get('nav button:nth-child(5)').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/coach')
+    expect(w.get('.coach-cloud').text()).toContain('云端 Agent')
+    router.back()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/profile')
+    expect(w.get('[name=nickname]')).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  } finally { w.unmount(); vi.unstubAllGlobals(); scroll.mockRestore() }
+})
+test('云端开关默认关闭，启用后显示实际工具调用及来源，失败回退', async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json({answer:'分析结果',provider:'Workers AI',model:'@cf/zai-org/glm-4.7-flash',evidence:[{name:'get_training_volume',label:'训练容量',detail:'近7天 · 1440 kg'}]})).mockResolvedValueOnce(Response.json({answer:null,reason:'cloud_unavailable'}))
+  const w = mount(CoachChat,{props:{rows:[],today:'2026-12-22',goal:5,cycle:null,request,cloudAvailable:true}})
+  try {
+    expect((w.get('input[type=checkbox]').element as HTMLInputElement).checked).toBe(false)
+    await w.get('input[type=checkbox]').setValue(true)
+    await w.get('.prompts button').trigger('click')
+    await flushPromises()
+    expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({cloud:true,question:'总结本周容量'})
+    expect(JSON.parse(request.mock.calls[0][1].body)).not.toHaveProperty('summary')
+    expect(w.text()).toContain('Workers AI · glm-4.7-flash')
+    expect(w.get('.agent-trace').text()).toContain('1440 kg')
+    await w.get('.prompts button').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('本地规则 · 云端暂不可用')
+  } finally { w.unmount() }
+})
+
+test('未开启云端时可直接用瓶颈分析，不外发问题',async()=>{
+ const request=vi.fn()
+ const w=mount(CoachChat,{props:{rows:[],today:'2026-12-22',goal:5,cycle:null,request,cloudAvailable:true}})
+ await w.get('.prompts button:last-child').trigger('click')
+ expect(w.get('.answer').text()).toContain('0个训练日')
+ expect(request).not.toHaveBeenCalled()
+ w.unmount()
+})

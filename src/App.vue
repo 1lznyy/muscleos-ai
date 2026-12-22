@@ -8,11 +8,13 @@ import WeightPanel from './WeightPanel.vue'
 import { resting } from '../shared/training'
 import StrengthLab from './StrengthLab.vue'
 import { currentBlock, completedSets, type Cycle, type WeighIn } from '../shared/performance'
+import { routerKey, routeLocationKey } from 'vue-router'
+import { pageIndex, pagePaths } from './router'
 import { CalendarRange, Trophy } from '@lucide/vue'
 import MetricStrip from './MetricStrip.vue'
 import HeatPanel from './HeatPanel.vue'
 import VolumeChart from './VolumeChart.vue'
-import { ref, computed, onMounted, reactive } from 'vue'
+import { ref, computed, onMounted, reactive, inject, watch } from 'vue'
 import {
   Plus,
   Grid2x2,
@@ -136,7 +138,10 @@ const pages = [
   { label: '力量纪录', tag: 'Performance', icon: Trophy },
   { label: '动作库', tag: 'Library', icon: LibraryBig },
 ]
-const page = ref(0)
+const router = inject(routerKey, null)
+const route = inject(routeLocationKey, null)
+const page = ref(pageIndex(route?.path ?? '/dashboard'))
+const cloudCoach = ref(false)
 const sheet = ref<HTMLDialogElement>()
 const allHistory = ref(false)
 const query = ref('')
@@ -179,6 +184,8 @@ async function load() {
       return
     }
     profile.value = data.profile ?? { ...initial }
+    draft.value = { ...profile.value }
+    cloudCoach.value = data.cloudCoach === true
     cycle.value = data.cycle ?? null
     weights.value = data.weights ?? []
     rows.value = data.rows
@@ -188,7 +195,10 @@ async function load() {
     loadError.value = true
   }
 }
-onMounted(load)
+onMounted(() => {
+  document.title = pages[page.value].label + ' · MuscleOS AI'
+  void load()
+})
 function openForm(row?: Training, copy = false) {
   recordDate.value = today.value
   editing.value = copy ? undefined : row
@@ -249,7 +259,7 @@ function openWeeklyAnalysis() {
   period.value = 7
   go(3)
 }
-function go(n: number, keep = false) {
+function activate(n: number, keep = false) {
   document.title = pages[n].label + ' · MuscleOS AI'
   achievement.value = ''
   page.value = n
@@ -260,6 +270,18 @@ function go(n: number, keep = false) {
   draft.value = { ...profile.value }
   window.scrollTo?.(0, 0)
 }
+function go(n: number, keep = false) {
+  activate(n, keep)
+  if (router && route?.path !== pagePaths[n]) void router.push(pagePaths[n])
+}
+watch(() => route?.path, path => {
+  if (path && pageIndex(path) !== page.value) {
+    if (picker.value?.open) closePicker()
+    if (dialog.value?.open) dialog.value.close()
+    if (sheet.value?.open) sheet.value.close()
+    activate(pageIndex(path))
+  }
+})
 const week = computed(() => summarize(visible.value, 7, today.value))
 const insights = computed(() => report(visible.value, today.value, profile.value.goal))
 
@@ -576,6 +598,7 @@ async function remove(row: Training) {
             :goal="profile.goal"
             :cycle="cycle"
             :request="request"
+            :cloud-available="cloudCoach"
             @apply="cycle = $event"
           />
           <section class="panel coach" v-if="page === 4">

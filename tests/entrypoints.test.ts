@@ -68,3 +68,24 @@ test('local bootstrap opens Explorer only on Windows', async () => {
 })
 
 
+
+test('Worker limits AI requests separately and injects provider only with AI and limiter', async () => {
+  const worker = (await import('../server/worker')).default
+  const db = { prepare: vi.fn(), batch: vi.fn() }
+  const auth = { limit: vi.fn(async()=>({success:true})) }
+  const coach = { limit: vi.fn().mockResolvedValueOnce({success:false}).mockResolvedValue({success:true}) }
+  const ai = { run: vi.fn(async()=>({choices:[]})) }
+  const env = { DB:db, AUTH_LIMITER:auth, COACH_LIMITER:coach, AI:ai } as any
+  const req = () => new Request('https://example.test/api/coach',{method:'POST'})
+  expect((await worker.fetch(req(),env)).status).toBe(429)
+  expect(coach.limit).toHaveBeenCalledWith({key:'unknown'})
+  expect(auth.limit).not.toHaveBeenCalled()
+  expect((await worker.fetch(req(),env)).status).toBe(200)
+  const provider = mocks.createApp.mock.calls.at(-1)![3] as (m:string,i:Record<string,unknown>)=>Promise<unknown>
+  expect(await provider('model',{messages:[]})).toEqual({choices:[]})
+  expect(ai.run).toHaveBeenCalledWith('model',{messages:[]})
+  await worker.fetch(new Request('https://example.test/api/auth',{method:'POST'}),env)
+  expect(auth.limit).toHaveBeenCalledWith({key:'unknown'})
+  await worker.fetch(req(),{...env,COACH_LIMITER:undefined})
+  expect(mocks.createApp.mock.calls.at(-1)![3]).toBeUndefined()
+})

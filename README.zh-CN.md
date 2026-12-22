@@ -1,12 +1,20 @@
 # MuscleOS AI · 力量训练分析与进阶追踪
 
-[English](README.md) · [两分钟演示（早期界面）](docs/demo/MuscleOS-Demo.mp4) · [技术案例](docs/engineering.md) · [组件覆盖率](docs/coverage.md)
+[English](README.md) · [两分钟演示（早期界面）](docs/demo/MuscleOS-Demo.mp4) · [技术案例](docs/engineering.md) · [早期组件覆盖率](docs/coverage.md)
 
 [在线体验](https://muscleos-ai.1lznyy.workers.dev/) · [源码仓库](https://github.com/1lznyy/muscleos-ai)
 
 项目用于记录力量训练、审查训练分布并核对进阶条件。点击“一键体验”即可使用独立的访客空间。查看一周的总容量后，选择人体图中的胸部，可以看到具体的卧推记录。
 
 ![训练总览](docs/screenshots/overview.png)
+
+## 本轮升级：Agent 与路由
+
+- 9 个可直接访问的页面路径，例如 `/#/dashboard`、`/#/coach`、`/#/exercises`；支持刷新、收藏和前进后退，不重复加载训练状态。
+- 部署本版本后，AI 私教可主动开启「云端 Agent」。通过 Cloudflare Workers AI 的 GLM-4.7-Flash 调用五种只读工具（容量、肌群、力量、历史、瓶颈分析），界面显示真实调用记录和回复来源；默认关闭云端发送。
+- 服务器从已登录账号读取训练记录，不信任客户端伪造统计；每次最多两轮模型请求、三次工具调用，超时或异常回退规则分析。周期保存仍需手动确认。
+- 本机仍支持 Ollama，优先使用已安装的 qwen2.5:7b，再回退 3b。未安装模型仍可使用训练规则。
+- [Agent 设计、测试和上线验收](docs/agent.md)。本轮云端真实推理尚未验证，测试使用模型替身。
 
 ## 在 Windows 上运行
 
@@ -58,17 +66,17 @@ Vue 的 HeatPanel.vue 通过 DOM 属性传入分组计数和当前选择。Muscl
 
 ![AI 私教](docs/screenshots/progression.png)
 
-线上版本使用训练规则。启动本地版时，普通提问可调用本机 11434 端口上已安装的 Ollama qwen2.5:3b 或 7b。未安装模型也能运行。模型缺失、超时或连接失败时显示规则来源。加重和停滞判断使用固定规则，训练计划由模板生成并经用户确认后应用。
+部署本轮代码后，线上版本默认使用训练规则，也能主动开启云端 Agent。启动本地版时，普通提问可调用本机 11434 端口上已安装的 Ollama qwen2.5:7b 或 3b。未安装模型也能运行。模型缺失、超时或连接失败时显示规则来源。加重和停滞判断以固定规则为依据，训练计划由模板生成并经用户确认后应用。
 
 ## 测试与局限
 
-Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 45 项测试通过，全范围语句 93.71%、分支 92.80%、函数 91.11%、行 96.00%。前端行覆盖率 94.59%。部分入口、模型和平台适配使用测试替身。
+Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 60 项测试通过，全范围语句 94.14%、分支 93.04%、函数 91.37%、行 96.36%。前端行覆盖率 94.83%。部分入口、模型和平台适配使用测试替身。
 
 只按主练肌群累计组数，无法反映所有协同肌贡献。力量估算只处理 1 至 10 次重复。手机视口检查不能代替真机回归。
 
 ## 部署
 
-本地运行无需云端密钥。云端配置在 wrangler.jsonc 中，静态文件来自 dist，入口是 server/worker.ts。DB 绑定 D1，AUTH_LIMITER 对认证 POST 实施每来源 IP 每分钟约 12 次的限制。校园网共享出口可能触发限流。
+本地运行无需云端密钥。云端配置在 wrangler.jsonc 中，静态文件来自 dist，入口是 server/worker.ts。DB 绑定 D1，AUTH_LIMITER 对认证 POST 实施每来源 IP 每分钟约 12 次的限制。COACH_LIMITER 对私教 POST 每来源 IP 每分钟约 4 次。校园网共享出口可能触发限流。AI 绑定需遵循 Cloudflare 账户免费额度和计费策略；限流不等同于总预算上限。
 
 本机模拟时先完成构建，再依次运行 npm.cmd run d1:setup、npm.cmd run cloud:check、npm.cmd run d1:dev。预检仅打包，不发布。独立部署时请先登录自己的 Cloudflare 账号，创建自己的 D1 数据库，替换 Worker 名称、数据库名和 database_id，核对限流命名空间。确认目标后再执行远程迁移和部署。
 
