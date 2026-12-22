@@ -8,11 +8,13 @@
 
 ![训练总览](docs/screenshots/overview.png)
 
-## 本轮升级：Agent 与路由
+## 训练复盘与 AI 私教
+
+打开「AI 私教 → 训练复盘 → 查看报告」，对比相邻两个 7、14 或 30 天周期。任一周期出现个人记录时，两期都排除示例数据。单项力量分析固定看近 30 天。复盘在浏览器本地完成，无需开启云端模型。
 
 - 9 个可直接访问的页面路径，例如 `/#/dashboard`、`/#/coach`、`/#/exercises`；支持刷新、收藏和前进后退，不重复加载训练状态。
-- 部署本版本后，AI 私教可主动开启「云端 Agent」。通过 Cloudflare Workers AI 的 GLM-4.7-Flash 调用五种只读工具（容量、肌群、力量、历史、瓶颈分析），界面显示真实调用记录和回复来源；默认关闭云端发送。
-- 服务器从已登录账号读取训练记录，不信任客户端伪造统计；每次最多两轮模型请求、三次工具调用，超时或异常回退规则分析。周期保存仍需手动确认。
+- 部署本版本后，AI 私教可主动开启「云端 Agent」。通过 Cloudflare Workers AI 的 GLM-4.7-Flash 调用六种只读工具（容量、肌群、力量、历史、瓶颈分析、知识检索），界面显示真实调用记录和回复来源；默认关闭云端发送。
+- 服务器从已登录账号读取训练记录，不信任客户端伪造统计；每次最多两轮生成请求、三次工具调用及一次向量请求，超时或异常回退规则分析。周期保存仍需手动确认。
 - 本机仍支持 Ollama，优先使用已安装的 qwen2.5:7b，再回退 3b。未安装模型仍可使用训练规则。
 - [Agent 设计、测试和上线验收](docs/agent.md)。本轮云端真实推理尚未验证，测试使用模型替身。
 
@@ -70,7 +72,7 @@ Vue 的 HeatPanel.vue 通过 DOM 属性传入分组计数和当前选择。Muscl
 
 ## 测试与局限
 
-Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 60 项测试通过，全范围语句 94.14%、分支 93.04%、函数 91.37%、行 96.36%。前端行覆盖率 94.83%。部分入口、模型和平台适配使用测试替身。
+Vitest 和 V8 覆盖 src、shared、server，排除 src/main.ts。每个文件的四项阈值为 60%。本次复核 80 项测试通过，全范围语句 93.02%、分支 92.23%、函数 90.38%、行 95.7%。前端行覆盖率 93.55%。部分入口、模型和平台适配使用测试替身。
 
 只按主练肌群累计组数，无法反映所有协同肌贡献。力量估算只处理 1 至 10 次重复。手机视口检查不能代替真机回归。
 
@@ -104,3 +106,11 @@ npx.cmd wrangler deploy
 线上部署沿用原 Worker 与 D1。已有两项迁移时不需要重新创建数据库或执行迁移。个人训练记录、登录凭证不可进入公开仓库。
 
 [历史版本说明](README.history.md)
+
+## Coach memory
+
+私教记忆需手动保存。偏好按账号保存在当前浏览器，访客仅在当前页面有效。模型请求携带已保存的偏好，规则引擎不读取。
+
+## RAG · [检索实战指南](docs/rag.md)
+
+Eight curated passages, keyword retrieval plus BGE-M3 cosine similarity (optional), source previews and opt-in reviewed JSONL export. Feedback stays in the browser. No automatic training. The vector index is an in-memory scan of eight passages, not an external vector database. Real embedding quality and latency remain unverified.

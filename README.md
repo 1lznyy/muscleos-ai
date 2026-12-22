@@ -16,11 +16,13 @@ TypeScript · Vue 3 · Vue Router · React 19 · Hono · Cloudflare Workers + D1
 
 MuscleOS uses transparent training rules, with an opt-in cloud coaching Agent in this release and optional local Qwen through Ollama. The cloud Agent is active only after deploying this version with the Workers AI binding; the public URL may still serve an earlier build. The interface is in Simplified Chinese.
 
-## Latest update · Agent & navigation
+## Training review and coaching
+
+Open **AI 私教 → 训练复盘 → 查看报告** to compare adjacent 7, 14 or 30 day windows. The browser runs a [read-only workflow](shared/reviewSkill.ts) with a separate 30-day strength check. No model access is required.
 
 - **Vue Router:** nine independently addressable hash routes; direct links, reload and browser Back/Forward preserve the shared training workspace.
 - **Cloud coaching:** opt-in GLM-4.7-Flash via Workers AI. Native tool calls return deterministic, account-scoped metrics; the UI displays the model and actual tool trace. No API key in browser code.
-- **Bounded read-only tools:** training volume, muscle distribution, strength trend, training history and plateau analysis. Schema validation, two inference rounds, at most three tools, 25-second timeout, rule fallback and IP rate limit. Training plans still require explicit confirmation.
+- **Bounded read-only tools:** training volume, muscle distribution, strength trend, training history, plateau analysis and knowledge search. Schema validation, two inference rounds, at most three tools, 25-second timeout, rule fallback and IP rate limit. Training plans still require explicit confirmation.
 - [Agent architecture, evaluation and deployment notes](docs/agent.md).
 
 
@@ -79,12 +81,12 @@ The body map assigns each exercise to one primary muscle group. It shows trainin
 
 Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The catalog was also checked for combined filters, nested picker selection, saved workouts after reload, and horizontal overflow. The figures below are local test results, not a claim of production uptime.
 
-**60 tests passed** in the Agent/router release. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. Live cloud inference is not yet validated.
+**80 tests passed** in the retrieval build. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. Live cloud inference is not yet validated.
 
 | V8 coverage | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 94.14% | 93.04% | 91.37% | 96.36% |
-| Frontend | 92.21% | 92.21% | 90.96% | 94.83% |
+| All included files | 93.02% | 92.23% | 90.38% | 95.7% |
+| Frontend | 90.27% | 91.18% | 88.85% | 93.55% |
 
 [Earlier coverage screenshot](docs/screenshots/coverage.png) · [Earlier per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
 
@@ -112,3 +114,11 @@ The last command performs a dry run. For the standalone build, run `node local-b
 [Windows and deployment guide](README.zh-CN.md) · [Third-party notices](THIRD-PARTY.txt)
 
 [Historical release notes](README.history.md)
+
+## Coach memory
+
+Explicitly saved notes accompany model requests. Storage is per account in this browser, in memory only for guests. Local rules ignore notes. Clearing a note does not recall earlier requests.
+
+## RAG · [检索实战指南](docs/rag.md)
+
+Eight curated passages, keyword retrieval plus BGE-M3 cosine similarity (optional), source previews and opt-in reviewed JSONL export. Feedback stays in the browser. No automatic training. The vector index is an in-memory scan of eight passages, not an external vector database. Real embedding quality and latency remain unverified.

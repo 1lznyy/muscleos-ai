@@ -49,7 +49,7 @@ export function advice(
     : /卧推|深蹲|划船|停滞|加重|进步|力量|推肩|下拉|弯举|平举|硬拉|卷腹|下压/.test(q)
       ? strength
       : '离线可分析周报、卧推加重和训练计划。试试“每周四练，减脂，肩部优先”。'
-  if (/计划|安排|[一二三四五六七1-7]练/.test(q)) {
+  if (/计划|安排|[一二三四五六七1-7]练/.test(q) && !(/频率|几练|几次|力竭|多少组/.test(q) && !/计划|安排/.test(q))) {
     const token = q.match(/([一二三四五六七1-7])\s*练/)?.[1]
     const n = token ? Number(token) || '一二三四五六七'.indexOf(token) + 1 : goal
     plan = template(today)

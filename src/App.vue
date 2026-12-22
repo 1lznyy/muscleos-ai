@@ -592,6 +592,8 @@ async function remove(row: Training) {
             </section>
           </template>
           <CoachChat
+            :key="guest ? 'guest' : owner"
+            :memory-owner="guest ? undefined : owner"
             v-if="page === 4"
             :rows="visible"
             :today="today"

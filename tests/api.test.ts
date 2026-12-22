@@ -323,3 +323,21 @@ test('CSV 导入按日期原子写入、同日重复组保留、已有日跳过�
   expect(await (await send(b,payload)).json()).toEqual({inserted:3,skipped:false})
   db.close()
 })
+
+import { knowledge } from '../shared/rag'
+test('Ollama 安装 BGE-M3 时本机知识检索传入模型，错误时降级',async()=>{
+  const db=new DatabaseSync(':memory:')
+  try{
+    const a=await client(db)
+    const api=createApp(sqlite(db,()=>{}),true)
+    const request=()=>api.request('/api/coach',{method:'POST',headers:{cookie:a.cookie,'x-muscle-client':'4','x-muscle-owner':a.owner},body:JSON.stringify({question:'多挂点铁'})})
+    const models={models:[{name:'qwen2.5:3b'},{name:'bge-m3:latest'}]}
+    const mock=vi.fn().mockResolvedValueOnce(Response.json(models)).mockResolvedValueOnce(Response.json({embeddings:[[1,0],...knowledge.map(x=>x.id==='M1'?[1,0]:[0,1])]})).mockResolvedValueOnce(Response.json({message:{content:'[M1]'}}))
+      .mockResolvedValueOnce(Response.json(models)).mockResolvedValueOnce(new Response('',{status:503})).mockResolvedValueOnce(Response.json({message:{content:'暂无资料'}}))
+    vi.stubGlobal('fetch',mock)
+    expect(await (await request()).json()).toMatchObject({knowledgeMethod:'hybrid',passages:[{id:'M1'}]})
+    expect(mock.mock.calls[1][0]).toContain('/embed')
+    expect(JSON.parse(mock.mock.calls[2][1].body).messages[1].content).toContain('M1')
+    expect(await (await request()).json()).toMatchObject({knowledgeMethod:'keyword_fallback',passages:[]})
+  }finally{vi.unstubAllGlobals();db.close()}
+})

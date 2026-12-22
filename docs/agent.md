@@ -28,6 +28,7 @@ one of nine panels and avoids adding a server-side SPA rewrite. Example:
 | get_muscle_volume | days: 7, 14 or 30 | six primary muscle groups, kg and sets |
 | get_strength_trend | exact catalog exercise name | recent 30-day performance, measured vs estimated strength, progression rules |
 | get_training_history | exact catalog exercise name | at most ten recent recorded entries |
+| search_knowledge | query: nonempty text, up to 240 characters | BGE-M3 plus lexical retrieval, matching passage IDs and source references |
 
 The model chooses tools via the documented function-calling protocol; a second
 inference consumes the matching tool-call results. No database mutation tool
@@ -35,13 +36,12 @@ exists. Invalid arguments, unknown tool names, missing tool calls, repeated IDs
 and overlong tool chains fail closed to the existing rule explanation.
 The server uses the authenticated owner and profile's demo visibility, not a
 client-supplied owner or aggregate. Strength tools prefer personal records when
-present; sample results are flagged. Only tool outputs and the submitted question
-and recent two questions are transmitted. No login code, owner ID, nickname,
+present; sample results are flagged. Tool outputs, retrieved passages, the submitted question, saved notes and recent two questions may be transmitted.  No login code, owner ID, nickname,
 body measurements or database file is sent. A user can still type personal
 information: the UI warns against it and defaults cloud transmission to off.
 Plans remain deterministic drafts and require explicit confirmation.
 
-The API makes at most two model requests with at most three tool calls and a
+The API makes at most two generation requests, one embedding request and at most three tool calls and a
 25-second response timeout. A pending provider invocation may still finish
 after a timeout; no second call starts if the first finishes after the deadline.
 Workers AI can incur usage charges depending on the account and quota. The
@@ -52,7 +52,7 @@ execution, not a guarantee that prose is correct.
 
 ## Verification
 
-- 60 automated tests; V8 line coverage 96.36%, branch coverage 93.04%.
+- 80 automated tests; V8 line coverage 95.7%, branch coverage 92.23%.
 - Unit tests exercise deterministic metrics, argument validation, tool IDs,
   failure paths, deadlines and account isolation with a mock inference provider.
 - Integration tests exercise route selection, profile reload, Back navigation,
@@ -89,3 +89,15 @@ version and hard refresh. Do not delete or recreate D1.
 References:
 - https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/
 - https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/
+
+## Local training review
+
+The review runs get_training_volume and get_muscle_volume in the browser. Selecting a lift adds get_strength_trend and analyze_plateau for the last 30 days. These functions share the validated executor in shared/coachTools.ts. The report hides comparisons when either period lacks data and excludes demo rows if either period includes personal records. See tests/review.test.ts.
+
+## Coach memory
+
+Explicitly saved notes accompany model requests. Storage is per account in this browser, in memory only for guests. Local rules ignore notes. Clearing a note does not recall earlier requests.
+
+## RAG · [检索实战指南](rag.md)
+
+Eight curated passages, keyword retrieval plus BGE-M3 cosine similarity (optional), source previews and opt-in reviewed JSONL export. Feedback stays in the browser. No automatic training. The vector index is an in-memory scan of eight passages, not an external vector database. Real embedding quality and latency remain unverified.

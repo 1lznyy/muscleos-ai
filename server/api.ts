@@ -1,3 +1,4 @@
+import { retrieve, guidance, hybridRetrieve } from '../shared/rag.ts'
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
@@ -160,6 +161,9 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       body.question.length > 400
     )
       return c.json({ error: '问题格式错误' }, 400)
+    const memory = typeof body.memory === 'string' ? body.memory.trim().slice(0,240) : ''
+    let passages = retrieve(body.question)
+    const coachQuestion = memory || passages.length ? JSON.stringify({ currentQuestion: body.question.trim(), userPreferences: memory, passages }) : body.question.trim()
     if (body.cloud === true && cloud) {
       const { owner } = c.get('identity')
       const [account] = await db.query<{ profile: string }>('SELECT profile FROM accounts WHERE id=?', owner)
@@ -170,7 +174,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
         owner, dayAt(-59, Date.parse(today)), today, profile.includeDemo ? 1 : 0,
       )
       const context = Array.isArray(body.context) ? body.context.filter((q: unknown): q is string => typeof q === 'string').slice(-2).map((q: string) => q.slice(0,400)) : []
-      const result = await runCoachAgent(cloud, body.question.trim(), context, rows, today)
+      const result = await runCoachAgent(cloud, coachQuestion, context, rows, today, 25000, passages)
       return c.json(result ?? { answer: null, reason: 'cloud_unavailable' })
     }
     if (!local) return c.json({ answer: null })
@@ -182,6 +186,16 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       }
       const model = models.models.find(m=>m.name==='qwen2.5:7b')?.name ?? models.models.find(m=>m.name==='qwen2.5:3b')?.name
       if (!model) return c.json({ answer: null })
+      let knowledgeMethod='keyword'
+      if(models.models.some(m=>m.name==='bge-m3:latest'||m.name==='bge-m3')){
+        const result=await hybridRetrieve(body.question,async texts=>{
+          const response=await fetch(base+'embed',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'bge-m3',input:texts}),signal:AbortSignal.timeout(6000)})
+          if(!response.ok)throw Error('embedding unavailable')
+          return (await response.json() as {embeddings?:unknown}).embeddings
+        })
+        passages=result.passages
+        knowledgeMethod=result.method
+      }
       const res = await fetch(base + 'chat', {
         signal,
         method: 'POST',
@@ -194,14 +208,16 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
             {
               role: 'system',
               content:
-                '用中文简短回答力量训练问题。只使用给出的统计，不编造数字。不能根据单次记录判断停滞，不得把估算值当作训练目标。区分估算和实测，不做诊断，不提供极限测试或用药建议。你不能操作数据库。',
+                '用中文简短回答力量训练问题。只使用给出的统计，不编造数字。不能根据单次记录判断停滞，不得把估算值当作训练目标。区分估算和实测，不做诊断，不提供极限测试或用药建议。你不能操作数据库。'+guidance,
             },
             {
               role: 'user',
               content: JSON.stringify({
+                passages,
                 统计: body.summary,
                 近期提问: body.context,
                 问题: body.question,
+                用户偏好: memory || undefined,
               }),
             },
           ],
@@ -210,7 +226,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       if (!res.ok) throw Error()
       const value = (await res.json()) as { message: { content: string } }
       const text = value.message.content.trim()
-      return c.json({ answer: text || null, model, provider: 'Ollama' })
+      return c.json({ answer: text || null, model, provider: 'Ollama', passages, knowledgeMethod })
     } catch {
       return c.json({ answer: null })
     }

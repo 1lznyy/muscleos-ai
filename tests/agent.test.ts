@@ -73,6 +73,7 @@ test('云端 API 需要登录和显式同意，数据按会话隔离，忽略客
     expect(run).not.toHaveBeenCalled()
     expect(await (await a('/api/coach',{question:'容量',cloud:true,summary:{total:999999},context:['上次','本次']})).json()).toMatchObject({provider:'Workers AI'})
     const sent = run.mock.calls[1][1].messages
+    expect(JSON.stringify(sent)).toContain('训练容量')
     expect(JSON.parse(sent.at(-1).content).totalKg).toBe(1440)
     expect(JSON.stringify(sent)).not.toContain('隐私昵称')
     expect(JSON.stringify(sent)).not.toContain('999999')
@@ -103,4 +104,26 @@ test('模型可选择第五个工具，回传可核对的逐日证据',async()=>
  const result=await runCoachAgent(run,'卧推遇到瓶颈了吗？',[],three,today)
  expect(result?.evidence[0].detail).toContain('82.5 kg')
  expect(JSON.parse(run.mock.calls[1][1].messages.at(-1).content).deltaKg).toBe(2.5)
+})
+
+import {EMBEDDING_MODEL} from '../server/agent'
+import {knowledge} from '../shared/rag'
+test('模型自主选择知识检索及训练工具，BGE 请求结果进入模型上下文',async()=>{
+ const search=call('search_knowledge',JSON.stringify({query:'多挂点铁'}),'kb')
+ const run=vi.fn().mockResolvedValueOnce(completion({tool_calls:[search,call()]}))
+  .mockResolvedValueOnce({data:[[1,0],...knowledge.map(x=>x.id==='M1'?[1,0]:[0,1])]})
+  .mockResolvedValueOnce(completion({content:'参见 [M1]，本周容量 1440 kg。'}))
+ const result=await runCoachAgent(run,'多挂点铁',[],[row],today)
+ expect(run.mock.calls[1][0]).toBe(EMBEDDING_MODEL)
+ expect(run.mock.calls[1][1].text).toHaveLength(knowledge.length+1)
+ expect(result).toMatchObject({knowledgeMethod:'hybrid',passages:[{id:'M1'}],evidence:[{name:'search_knowledge'},{name:'get_training_volume'}]})
+ expect(run.mock.calls[2][1].messages.filter((x:any)=>x.role==='tool').map((x:any)=>x.tool_call_id)).toEqual(['kb','one'])
+})
+test('检索工具非法参数及重复调用拒绝',async()=>{
+ for(const args of ['{}','null','[]','{"query":""}','{"query":"xx","owner":"other"}',JSON.stringify({query:'a'.repeat(241)})]){
+   const run=model([call('search_knowledge',args)])
+   expect(await runCoachAgent(run,'知识',[],[],today)).toBeNull()
+ }
+ const run=vi.fn().mockResolvedValueOnce(completion({tool_calls:[call('search_knowledge','{"query":"力竭"}','kb1'),call('search_knowledge','{"query":"力竭"}','kb2')]})).mockResolvedValueOnce({})
+ expect(await runCoachAgent(run,'知识',[],[],today)).toBeNull()
 })
