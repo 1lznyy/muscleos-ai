@@ -18,12 +18,21 @@ The public demo uses transparent training rules. The local edition optionally ru
 
 ## Latest update
 
-- 168 exercises across six primary muscle groups.
+- **Exercise library:** 168 actions in 11 browsing categories, with subregion and equipment filters, selected shortcuts, personal training-frequency ordering and device-local favorites. The original six analytics groups are unchanged.
+- Original anatomical thumbnails indicate muscle focus, not exercise technique.
 - Account-scoped CSV history import with per-day preview, validation, and duplicate-date protection. It preserves repeated training sets within a day.
 - Dated body-weight history and resting-energy expenditure estimates using Mifflin–St Jeor.
 - The original cross-framework muscle map, training-cycle editor, and strength analytics are retained.
 
 The import accepts a documented CSV interchange format. Private workout histories are never included in the repository. See [the Chinese guide](README.zh-CN.md#训练历史迁移).
+
+## Explore the exercise library
+
+![Desktop catalog with category, equipment and subregion filters](docs/screenshots/catalog-desktop.png)
+
+<p align="center"><img src="docs/screenshots/catalog-mobile.png" width="31%" alt="Mobile exercise picker"><img src="docs/screenshots/catalog-mobile-page.png" width="31%" alt="Mobile exercise library"></p>
+
+Select **动作库** from the sidebar, or tap the exercise field in **记录训练**. Tap a card to select it; the same record editor and API handle the save. Favorites are stored in the current browser per signed-in account; guest favorites last only for the session. The hero photograph is AI-generated editorial artwork; anatomical geometry is covered by [the existing MIT notice](LICENSE-body-map.txt).
 
 ## Try it in 60 seconds
 
@@ -60,14 +69,14 @@ The body map assigns each exercise to one primary muscle group. It shows trainin
 
 ## Verification
 
-Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The figures below are local test results, not a claim of production uptime.
+Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The catalog was also checked for combined filters, nested picker selection, saved workouts after reload, and horizontal overflow. The figures below are local test results, not a claim of production uptime.
 
-**41 tests passed** in the release build. The suite covers component interaction, API behavior, persistence, and runtime adapters.
+**45 tests passed** in the release build. The suite covers component interaction, API behavior, persistence, and runtime adapters.
 
 | V8 coverage | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 93.17% | 92.17% | 90.74% | 95.74% |
-| Frontend | 91.96% | 91.68% | 90.62% | 94.31% |
+| All included files | 93.71% | 92.80% | 91.11% | 96.00% |
+| Frontend | 92.34% | 92.03% | 90.96% | 94.59% |
 
 [Coverage screenshot](docs/screenshots/coverage.png) · [Per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
 

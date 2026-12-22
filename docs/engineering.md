@@ -41,12 +41,12 @@ The local SQLite and remote D1 adapters implement the same [Store interface](../
 
 ## What the tests establish
 
-The release build passed 41 cases: 21 [component tests](../tests/components.test.ts), 13 [API and domain tests](../tests/api.test.ts), 5 [entry-point and adapter tests](../tests/entrypoints.test.ts), and 2 [CSV import tests](../tests/import.test.ts).
+The release build passed 45 cases: 21 [component tests](../tests/components.test.ts), 13 [API and domain tests](../tests/api.test.ts), 5 [entry-point and adapter tests](../tests/entrypoints.test.ts), 2 [CSV import tests](../tests/import.test.ts), and 4 [catalog tests](../tests/catalog.test.ts).
 
 | V8 scope | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 93.17% | 92.17% | 90.74% | 95.74% |
-| Frontend | 91.96% | 91.68% | 90.62% | 94.31% |
+| All included files | 93.71% | 92.80% | 91.11% | 96.00% |
+| Frontend | 92.34% | 92.03% | 90.96% | 94.59% |
 | Vue host | 86.90% | 92.10% | 82.47% | 88.83% |
 | React map | 92.30% | 91.42% | 84.21% | 96.87% |
 
@@ -65,3 +65,7 @@ A useful next experiment would hold the training history fixed and compare the r
 [The CSV parser](../shared/xunji.ts) validates dates, exercise names, load, repetitions, set keys and row totals. [The import panel](../src/ImportPanel.vue) presents per-day totals before requesting an authenticated write. The API inserts each day atomically only if no personal entries exist for that account and date. It preserves identical sets within one workout and rejects guest imports. Failed days can be retried without duplicating previously saved dates.
 
 [WeightPanel](../src/WeightPanel.vue) records dated measurements. Resting energy expenditure uses the latest measurement and a validated profile (age, height and sex) and does not estimate total daily energy expenditure. Personal records and credentials remain out of the public repository.
+
+## Exercise library
+
+The UI-only taxonomy in [catalog.ts](../shared/catalog.ts) groups the existing validated names into 11 browsing categories. Existing primary groups, IDs, validation, import format and storage remain unchanged. The Vue library is reused both as a page and in the modal record selector. Its local favorites are scoped to the browser/account, and personal usage counts unique training dates excluding examples. Anatomy thumbnails reuse MIT-licensed geometry and do not represent exercise form. The independent React custom element remains unchanged.

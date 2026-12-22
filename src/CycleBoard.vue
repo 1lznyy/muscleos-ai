@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowUpRight, Check, Plus, Trash2, CalendarDays } from '@lucide/vue'
 import { exercises, groupOf, type Entry, type Training } from '../shared/training'
+import { categories, catalog } from '../shared/catalog'
 import {
   template,
   shift,
@@ -156,13 +157,10 @@ async function save() {
       <div v-for="(t, j) in focus.tasks" :key="j" class="editTask">
         <label
           >动作<select :name="'task-exercise-'+j" :value="t.exercise" @change="change(j, $event)">
-            <option
-              v-for="[name] in exercises"
-              :key="name"
-              :disabled="name !== t.exercise && focus.tasks.some((x) => x.exercise === name)"
-            >
-              {{ name }}
-            </option>
+            <optgroup v-for="category in categories" :key="category" :label="category">
+              <option v-for="item in catalog.filter(x=>x.category===category)" :key="item.name" :value="item.name"
+                :disabled="item.name !== t.exercise && focus.tasks.some(x=>x.exercise===item.name)">{{item.name}}</option>
+            </optgroup>
           </select></label
         >
         <label

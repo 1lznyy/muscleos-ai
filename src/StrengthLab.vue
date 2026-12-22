@@ -2,7 +2,8 @@
 import WeightPanel from './WeightPanel.vue' 
 import { computed, ref } from 'vue'
 import { Trophy, TrendingUp } from '@lucide/vue'
-import { exercises, fmt, type Training } from '../shared/training'
+import { fmt, type Training } from '../shared/training'
+import { categories, catalog } from '../shared/catalog'
 import { performance, progression, type WeighIn } from '../shared/performance'
 const props = defineProps<{
   rows: Training[]
@@ -37,7 +38,7 @@ const trace = computed(() => {
       </div>
     </div>
     <select name="exercise" v-model="name" aria-label="分析动作">
-      <option v-for="[n] in exercises" :key="n">{{ n }}</option>
+      <optgroup v-for="category in categories" :key="category" :label="category"><option v-for="item in catalog.filter(x=>x.category===category)" :key="item.name" :value="item.name">{{item.name}}</option></optgroup>
     </select>
     <div class="prs">
       <div

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExerciseLibrary from './ExerciseLibrary.vue'
+import { byName } from '../shared/catalog'
 import ImportPanel from './ImportPanel.vue'
 import CoachChat from './CoachChat.vue'
 import CycleBoard from './CycleBoard.vue'
@@ -33,6 +35,7 @@ import {
   CalendarDays,
   Check,
   RotateCw,
+  LibraryBig,
 } from '@lucide/vue'
 import {
   groups,
@@ -86,6 +89,42 @@ const ready = ref(false),
   saveError = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const form = reactive<Entry>({ exercise: '杠铃卧推', kg: 80, reps: 6, sets: 3 })
+const picker = ref<HTMLDialogElement>()
+const pickerActive = ref(false)
+const currentExercise = computed(() => byName.get(form.exercise))
+const favoriteKey = props.owner && !props.guest ? 'muscleos:favorite-exercises:' + props.owner : ''
+function readFavorites(): string[] {
+  if (!favoriteKey) return []
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]')
+    return Array.isArray(items) ? items.filter((name): name is string => typeof name === 'string' && byName.has(name)) : []
+  } catch { return [] }
+}
+const favorites = ref(readFavorites())
+function toggleFavorite(name: string) {
+  if (!byName.has(name)) return
+  favorites.value = favorites.value.includes(name) ? favorites.value.filter(x => x !== name) : [...favorites.value, name]
+  if (favoriteKey) {
+    try { localStorage.setItem(favoriteKey, JSON.stringify(favorites.value)) } catch { /* Session-only fallback. */ }
+  }
+}
+function openPicker() {
+  pickerActive.value = true
+  picker.value?.showModal()
+}
+function closePicker() {
+  picker.value?.close()
+  pickerActive.value = false
+}
+function chooseFromPicker(name: string) {
+  if (name !== form.exercise) { form.exercise = name; preset() }
+  closePicker()
+}
+function recordFromCatalog(name: string) {
+  openForm()
+  form.exercise = name
+  preset()
+}
 const pages = [
   { label: '训练总览', tag: 'Overview', icon: LayoutDashboard },
   { label: '训练日志', tag: 'Workouts', icon: Dumbbell },
@@ -95,6 +134,7 @@ const pages = [
   { label: '个人档案', tag: 'Profile', icon: UserRound },
   { label: '训练周期', tag: 'Cycle', icon: CalendarRange },
   { label: '力量纪录', tag: 'Performance', icon: Trophy },
+  { label: '动作库', tag: 'Library', icon: LibraryBig },
 ]
 const page = ref(0)
 const sheet = ref<HTMLDialogElement>()
@@ -316,7 +356,7 @@ async function remove(row: Training) {
       <button v-for="n in [0,1,2,4]" :key="n" :aria-pressed="page===n" @click="go(n)" :disabled="!ready">
         <component :is="pages[n].icon" :size="20"/>{{['总览','日志','肌群','','AI 私教'][n]}}
       </button>
-      <button :aria-pressed="[3,5,6,7].includes(page)" @click="sheet?.showModal()" :disabled="!ready"><Grid2x2 :size="20"/>更多</button>
+      <button :aria-pressed="[3,5,6,7,8].includes(page)" @click="sheet?.showModal()" :disabled="!ready"><Grid2x2 :size="20"/>更多</button>
     </div>
     <main>
       <div class="heading top">
@@ -390,6 +430,11 @@ async function remove(row: Training) {
             :today="today"
           />
           </section>
+          <ExerciseLibrary
+            v-if="page === 8"
+            :rows="rows" :favorites="favorites"
+            @choose="recordFromCatalog" @favorite="toggleFavorite"
+          />
           <CycleBoard
             v-if="page === 6"
             :request="request"
@@ -424,6 +469,7 @@ async function remove(row: Training) {
               </button>
               <span v-else>{{ records.length }} 条</span>
             </h2>
+            <button v-if="page === 1" class="library-link" @click="go(8)"><LibraryBig :size="16"/> 浏览动作库 <ChevronRight :size="15"/></button>
             <ImportPanel v-if="page === 1" :today="today" :guest="guest" :request="request" @imported="allHistory = true; query = ''; selected = null; load()" />
             <div v-if="page === 1" class="filters">
               <label
@@ -615,13 +661,12 @@ async function remove(row: Training) {
           <X :size="19" />
         </button>
       </h2>
-      <label
-        >训练动作<select name="exercise" v-model="form.exercise" @change="preset">
-          <option v-for="[name, g] of exercises" :key="name" :value="name">
-            {{ name }} · {{ g }}
-          </option>
-        </select></label
-      >
+      <label id="exercise-label">训练动作</label>
+      <button type="button" class="exercise-trigger" aria-labelledby="exercise-label selected-exercise" :disabled="saving" @click="openPicker">
+        <Dumbbell :size="20"/>
+        <span class="trigger-name"><strong id="selected-exercise">{{form.exercise}}</strong><small>{{currentExercise?.category}} · {{currentExercise?.equipment}}</small></span>
+        <ChevronRight :size="20"/>
+      </button>
       <div class="inputs">
         <label
           >总重量 kg<input name="load"
@@ -651,9 +696,13 @@ async function remove(row: Training) {
       </button>
     </form>
   </dialog>
+  <dialog class="catalog-dialog" ref="picker" aria-labelledby="catalog-title" @cancel="pickerActive=false" @close="pickerActive=false">
+    <div class="catalog-header"><h2 id="catalog-title">选择训练动作</h2><button type="button" aria-label="关闭动作库" @click="closePicker"><X :size="21"/></button></div>
+    <ExerciseLibrary v-if="pickerActive" picker :current="form.exercise" :rows="rows" :favorites="favorites" @choose="chooseFromPicker" @favorite="toggleFavorite" />
+  </dialog>
   <dialog class="sheet" ref="sheet" aria-label="更多页面" @click.self="sheet?.close()">
     <h2>更多页面<button aria-label="收起" @click="sheet?.close()"><X/></button></h2>
-    <button v-for="n in [3,6,7,5]" :key="n" @click="sheet?.close();go(n)">
+    <button v-for="n in [3,6,7,5,8]" :key="n" @click="sheet?.close();go(n)">
       <component :is="pages[n].icon" :size="20"/>{{pages[n].label}}<ChevronRight :size="16"/>
     </button>
   </dialog>
