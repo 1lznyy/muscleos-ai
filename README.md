@@ -22,7 +22,7 @@ Open **AI 私教 → 训练复盘 → 查看报告** to compare adjacent 7, 14 o
 
 - **Vue Router:** nine independently addressable hash routes; direct links, reload and browser Back/Forward preserve the shared training workspace.
 - **Cloud coaching:** opt-in GLM-4.7-Flash via Workers AI. Native tool calls return deterministic, account-scoped metrics; the UI displays the model and actual tool trace. No API key in browser code.
-- **Bounded read-only tools:** training volume, muscle distribution, strength trend, training history, plateau analysis and knowledge search. Schema validation, two inference rounds, at most three tools, 25-second timeout, rule fallback and IP rate limit. Training plans still require explicit confirmation.
+- **Bounded read-only tools:** training volume, muscle distribution, strength trend, training history, plateau analysis and knowledge search. Schema validation, two inference rounds, at most three tools, 38-second Agent deadline (up to six additional seconds for independent retrieval after an early failure), rule fallback and IP rate limit. Training plans still require explicit confirmation.
 - [Agent architecture, evaluation and deployment notes](docs/agent.md).
 
 
@@ -81,12 +81,12 @@ The body map assigns each exercise to one primary muscle group. It shows trainin
 
 Local Chromium verified CSV import, reload persistence, duplicate-date protection, and a 390px mobile viewport. The catalog was also checked for combined filters, nested picker selection, saved workouts after reload, and horizontal overflow. The figures below are local test results, not a claim of production uptime.
 
-**80 tests passed** in the retrieval build. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. Live cloud inference is not yet validated.
+**85 tests passed** in the cloud reliability build. The suite covers native tool-call protocol using mock model responses, deterministic metrics, session isolation, routing, component interactions, persistence, and runtime adapters. The previous public smoke check reached the fallback path twice; successful live generation and embeddings remain unverified for this patch. See [cloud evaluation](docs/cloud-eval.md).
 
 | V8 coverage | Statements | Branches | Functions | Lines |
 |---|---:|---:|---:|---:|
-| All included files | 93.02% | 92.23% | 90.38% | 95.7% |
-| Frontend | 90.27% | 91.18% | 88.85% | 93.55% |
+| All included files | 93.07% | 92.29% | 90.42% | 95.82% |
+| Frontend | 90.35% | 91.28% | 88.91% | 93.59% |
 
 [Earlier coverage screenshot](docs/screenshots/coverage.png) · [Earlier per-component report](docs/coverage.md) · [Test configuration](vite.config.ts)
 

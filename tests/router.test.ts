@@ -82,3 +82,19 @@ test('教练偏好按账号保存、清空，访客不持久化',async()=>{
   await guest.get('.memory button').trigger('click')
   expect(open().get<HTMLTextAreaElement>('.memory textarea').element.value).toBe('')
 })
+
+test('fallback UI exposes vector retrieval without falsely claiming model generation',async()=>{
+ const request=vi.fn().mockResolvedValue(Response.json({answer:null,reason:'cloud_unavailable',knowledgeMethod:'hybrid',passages:[{id:'R1',title:'力竭',text:'参考资料',source:'https://pubmed.ncbi.nlm.nih.gov/33497853/',hit:'向量余弦 0.900'}],diagnostics:[{stage:'routing',code:'provider_error',elapsedMs:123},{stage:'embedding',code:'ok',elapsedMs:456}]}))
+ const w=mount(CoachChat,{props:{rows:[],today:'2026-12-22',goal:5,cycle:null,request,cloudAvailable:true}})
+ try{
+  await w.get('input[type=checkbox]').setValue(true)
+  await w.get('[name=question]').setValue('卧推要力竭吗')
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('.agent-diagnostic').text()).toContain('模型选工具：服务异常')
+  expect(w.get('.agent-diagnostic').text()).toContain('向量检索：成功')
+  expect(w.get('.refs summary').text()).toContain('向量 + 关键词')
+  expect(w.get('.refs summary').text()).toContain('本地参考')
+  expect(w.text()).toContain('未使用模型回答')
+ }finally{w.unmount()}
+})

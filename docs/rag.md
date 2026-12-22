@@ -35,13 +35,13 @@ server/agent.ts 中云端模型先选只读工具，再结合工具结果回答�
 
 ## 7　向量检索与 Agentic RAG
 
-本版的第六个工具 search_knowledge 由云端模型选择，模型第一轮可以同时选择其他训练数据工具。原始问题仍会预先运行关键词检索。未调用检索工具时不发送向量请求。一次最多三次工具调用，其中知识检索最多一次。只有开启云端才会调用 Cloudflare 的 BGE-M3。
+本版的第六个工具 search_knowledge 由云端模型选择，模型第一轮可以同时选择其他训练数据工具。原始问题仍会预先运行关键词检索。正常生成且未调用检索工具时不发送向量请求；若云端生成失败且尚未尝试向量检索，则独立尝试一次。一次最多三次工具调用，其中知识检索最多一次。只有开启云端才会调用 Cloudflare 的 BGE-M3。
 
 - shared/rag.ts：词法检索、知识条目与向量余弦排序。BGE-M3 将查询和八段资料一起向量化，内存扫描排名。关键词优先，其余槽位由余弦相似度不低于 0.55 的向量候选填充。阈值是待标定的工程初值，并非置信度。
 - server/agent.ts：注册工具，验证参数，调用 @cf/baai/bge-m3，并将检索结果按工具 ID 交回生成模型。
 - server/api.ts：本地 Ollama 若已安装 bge-m3，则用 /api/embed 查询向量；无需新增公网服务器。
 - src/CoachChat.vue：显示实际检索结果和来源，不将检索命中误称为答案引用。
-- tests/rag.test.ts、tests/agent.test.ts、tests/api.test.ts：用合成向量和接口替身验证排序、回退、工具选择和协议。没有真实模型准确率结论。
+- tests/rag.test.ts、tests/agent.test.ts、tests/api.test.ts：用合成向量和接口替身验证排序、回退、工具选择和协议。没有真实模型准确率结论。公网回退时也会标识实际检索方式，见[公网评测](cloud-eval.md)。
 
 在已经安装 Ollama 的 Windows 上，若想尝试本机语义检索，可以先运行：
 

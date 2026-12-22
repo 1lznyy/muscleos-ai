@@ -127,3 +127,50 @@ test('检索工具非法参数及重复调用拒绝',async()=>{
  const run=vi.fn().mockResolvedValueOnce(completion({tool_calls:[call('search_knowledge','{"query":"力竭"}','kb1'),call('search_knowledge','{"query":"力竭"}','kb2')]})).mockResolvedValueOnce({})
  expect(await runCoachAgent(run,'知识',[],[],today)).toBeNull()
 })
+
+test('cloud model disables thinking and reports stage without leaking provider text',async()=>{
+ const diagnostics=vi.fn()
+ const run=vi.fn().mockRejectedValue(Object.assign(Error('secret provider payload'),{status:429}))
+ expect(await runCoachAgent(run,'private question',[],[row],today,25000,[],diagnostics)).toBeNull()
+ expect(run.mock.calls[0][1].chat_template_kwargs).toEqual({enable_thinking:false})
+ expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({stage:'routing',code:'provider_error',status:429}))
+ expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('secret provider payload')
+ expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('private question')
+})
+test('diagnostic distinguishes malformed responses and invalid tool arguments',async()=>{
+ for(const [response,stage,code] of [[{},'routing','invalid_response'],[completion({tool_calls:[call('unknown')]}),'tools','invalid_tool']] as const){
+  const diagnostics=vi.fn()
+  expect(await runCoachAgent(vi.fn().mockResolvedValue(response),'test',[],[row],today,25000,[],diagnostics)).toBeNull()
+  expect(diagnostics.mock.calls.at(-1)?.[0]).toMatchObject({stage,code})
+ }
+})
+test('valid vector response survives final generation failure and is reported',async()=>{
+ const onKnowledge=vi.fn(),diagnostics=vi.fn()
+ const search=call('search_knowledge',JSON.stringify({query:'多挂点铁'}),'kb')
+ const run=vi.fn().mockResolvedValueOnce(completion({tool_calls:[search]}))
+  .mockResolvedValueOnce({response:[[1,0],...knowledge.map(x=>x.id==='M1'?[1,0]:[0,1])]})
+  .mockRejectedValueOnce(Error('provider down'))
+ expect(await runCoachAgent(run,'多挂点铁',[],[],today,25000,[],diagnostics,onKnowledge)).toBeNull()
+ expect(onKnowledge).toHaveBeenCalledWith(expect.objectContaining({method:'hybrid',passages:[expect.objectContaining({id:'M1'})]}))
+ expect(diagnostics.mock.calls.at(-1)?.[0]).toMatchObject({stage:'answer',code:'provider_error'})
+ expect(run).toHaveBeenCalledTimes(3)
+})
+test('authenticated cloud failure still runs one independent embedding and returns sanitized diagnostics',async()=>{
+ const db=new DatabaseSync(':memory:')
+ const log=vi.spyOn(console,'info').mockImplementation(()=>{})
+ try{
+  const run=vi.fn().mockRejectedValueOnce(Object.assign(Error('private provider detail'),{status:503}))
+    .mockResolvedValueOnce({data:[[1,0],...knowledge.map(x=>x.id==='M1'?[1,0]:[0,1])]})
+  const app=createApp(sqlite(db,()=>{}),false,[],run)
+  const auth=await app.request('/api/auth',{method:'POST',headers:{'x-muscle-client':'4'},body:JSON.stringify({mode:'register',name:'secret name'})})
+  const {owner}=await auth.json()
+  const headers={cookie:auth.headers.get('set-cookie')!.split(';')[0],'x-muscle-client':'4','x-muscle-owner':owner,'content-type':'application/json'}
+  const resp=await app.request('/api/coach',{method:'POST',headers,body:JSON.stringify({cloud:true,question:'多挂点铁'})})
+  const result=await resp.json()
+  expect(result).toMatchObject({answer:null,reason:'cloud_unavailable',knowledgeMethod:'hybrid',passages:[{id:'M1'}],diagnostics:[{stage:'routing',code:'provider_error',status:503},{stage:'embedding',code:'ok'}]})
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(run.mock.calls[1][0]).toBe(EMBEDDING_MODEL)
+  expect(JSON.stringify(result)).not.toContain('private provider detail')
+  expect(JSON.stringify(log.mock.calls)).not.toContain('多挂点铁')
+ }finally{log.mockRestore();db.close()}
+})

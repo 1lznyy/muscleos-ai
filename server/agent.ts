@@ -7,6 +7,24 @@ export type Inference = (model: string, input: Record<string, unknown>) => Promi
 type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
 type Message = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
 export type Evidence = { name: string; label: string; detail: string }
+export type AgentStage = 'routing' | 'tools' | 'embedding' | 'answer'
+export type AgentDiagnostic = { stage: AgentStage; code: 'ok' | 'timeout' | 'provider_error' | 'invalid_response' | 'invalid_tool' | 'keyword_fallback'; elapsedMs: number; status?: number }
+export type KnowledgeResult = Awaited<ReturnType<typeof hybridRetrieve>>
+export const AGENT_TIMEOUT_MS = 38000
+// Only enumerated codes, timings and numeric HTTP status are logged, never prompts/results/IDs.
+export function reportAgentDiagnostic(event: AgentDiagnostic) {
+  console.info(JSON.stringify({ event:'coach_inference', ...event }))
+}
+function providerStatus(error: unknown) {
+  const status = (error as {status?:unknown; statusCode?:unknown})?.status ?? (error as {statusCode?:unknown})?.statusCode
+  return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined
+}
+export async function cloudKnowledge(run: Inference, query: string) {
+  return hybridRetrieve(query, async texts => {
+    const out = await run(EMBEDDING_MODEL, { text:texts }) as {data?:unknown;response?:unknown}
+    return out?.data ?? out?.response
+  })
+}
 
 const daysSchema = { type: 'integer', enum: [7, 14, 30] }
 const exerciseSchema = { type: 'string', description: '动作库中的准确名称，例如杠铃卧推、杠铃深蹲、高位下拉' }
@@ -31,18 +49,34 @@ function parseMessage(result: unknown) {
   return message
 }
 
-export async function runCoachAgent(run: Inference, question: string, context: string[], rows: Training[], today: string, timeoutMs = 25000, initialPassages:Passage[] = []) {
+export async function runCoachAgent(run: Inference, question: string, context: string[], rows: Training[], today: string, timeoutMs = AGENT_TIMEOUT_MS, initialPassages:Passage[] = [], diagnostic: (event:AgentDiagnostic)=>void = ()=>{}, onKnowledge: (result:KnowledgeResult)=>void = ()=>{}) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = Date.now() + timeoutMs
+  const started = Date.now()
+  const deadline = started + timeoutMs
+  let stage: AgentStage = 'routing'
+  let code: AgentDiagnostic['code'] = 'provider_error'
+  let failureStatus: number | undefined
+  const report = (value: AgentDiagnostic['code']) => diagnostic({stage,code:value,elapsedMs:Date.now()-started,...(failureStatus ? {status:failureStatus}: {})})
+  async function complete(input: Record<string,unknown>) {
+    code='provider_error'
+    let raw:unknown
+    try { raw=await run(CLOUD_MODEL,input) } catch(error) { failureStatus=providerStatus(error); throw error }
+    if(Date.now()>=deadline)throw Error('agent timeout')
+    code='invalid_response'
+    return parseMessage(raw)
+  }
   async function work() {
     const messages: Message[] = [{ role: 'system', content: SYSTEM + guidance }, { role: 'user', content: JSON.stringify({ question, previousQuestions: context, today }) }]
     const evidence: Evidence[] = []
     const knowledge=new Map(initialPassages.map(r=>[r.id,r]))
     let knowledgeMethod='keyword'
     let searched=false
-    const params = { tools: coachTools, temperature: 0.1, max_tokens: 1200, stream: false, parallel_tool_calls: true }
-    const first = parseMessage(await run(CLOUD_MODEL, { ...params, messages, tool_choice: 'required' }))
+    const params = { tools: coachTools, temperature: 0.1, max_tokens: 900, stream: false, parallel_tool_calls: true, chat_template_kwargs: { enable_thinking: false } }
+    const first = await complete({ ...params, messages, tool_choice: 'required' })
     if (!Array.isArray(first.tool_calls) || first.tool_calls.length < 1 || first.tool_calls.length > 3) throw Error('tool call required')
+    report('ok')
+    stage='tools'
+    code='invalid_tool'
     const calls: ToolCall[] = []
     const toolMessages: Message[] = []
     for (const item of first.tool_calls) {
@@ -54,10 +88,13 @@ export async function runCoachAgent(run: Inference, question: string, context: s
       if(call.function.name==='search_knowledge'){
         if(searched || !args || typeof args!=='object' || Array.isArray(args) || Object.keys(args).length!==1 || typeof args.query!=='string' || !args.query.trim() || args.query.length>240)throw Error('invalid knowledge query')
         searched=true
-        const search=await hybridRetrieve(args.query.trim(),async texts=>{
-          const out=await run(EMBEDDING_MODEL,{text:texts}) as {data?:unknown}
-          return out?.data
-        })
+        stage='embedding'
+        // Make the retrieval attempt observable even if final generation fails.
+        const search=await cloudKnowledge(run,args.query.trim())
+        if(Date.now()>=deadline)throw Error('agent timeout')
+        onKnowledge(search)
+        report(search.method==='hybrid'?'ok':'keyword_fallback')
+        stage='tools'
         knowledgeMethod=search.method
         for(const p of search.passages)knowledge.set(p.id,p)
         result={label:'知识检索',detail:(search.method==='hybrid'?'BGE-M3 混合检索':'关键词回退')+' · '+search.passages.map(p=>p.id).join('、')+' · '+search.passages.length+' 条',data:search}
@@ -68,14 +105,16 @@ export async function runCoachAgent(run: Inference, question: string, context: s
     }
     messages.push({ role: 'assistant', content: typeof first.content === 'string' ? first.content.slice(0,2000) : null, tool_calls: calls }, ...toolMessages)
     if (Date.now() >= deadline) throw Error('agent timeout')
-    const final = parseMessage(await run(CLOUD_MODEL, { ...params, messages, tool_choice: 'none' }))
+    stage='answer'
+    const final = await complete({ ...params, messages, tool_choice: 'none' })
     if (Array.isArray(final.tool_calls) && final.tool_calls.length > 0) throw Error('unexpected extra tool call')
     const answer = typeof final.content === 'string' ? final.content.trim() : ''
     if (!answer || answer.length > 4000) throw Error('invalid answer')
+    report('ok')
     return { answer, model: CLOUD_MODEL, provider: 'Workers AI', evidence, passages:[...knowledge.values()], knowledgeMethod }
   }
   try {
     return await Promise.race([work(), new Promise<never>((_,reject) => { timer = setTimeout(()=>reject(Error('agent timeout')), timeoutMs) })])
-  } catch { return null }
+  } catch { report(Date.now()>=deadline?'timeout':code); return null }
   finally { if (timer) clearTimeout(timer) }
 }

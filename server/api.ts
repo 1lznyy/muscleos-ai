@@ -4,7 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { dayAt, exercises, isEntry, initial, validProfile } from '../shared/training.ts'
 import { validDay, validCycle } from '../shared/performance.ts'
-import { runCoachAgent, type Inference } from './agent.ts'
+import { runCoachAgent, cloudKnowledge, reportAgentDiagnostic, AGENT_TIMEOUT_MS, type AgentDiagnostic, type KnowledgeResult, type Inference } from './agent.ts'
 import type { Training, Profile } from '../shared/training.ts'
 import type { Store, Statement } from './storage.ts'
 
@@ -174,8 +174,20 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
         owner, dayAt(-59, Date.parse(today)), today, profile.includeDemo ? 1 : 0,
       )
       const context = Array.isArray(body.context) ? body.context.filter((q: unknown): q is string => typeof q === 'string').slice(-2).map((q: string) => q.slice(0,400)) : []
-      const result = await runCoachAgent(cloud, coachQuestion, context, rows, today, 25000, passages)
-      return c.json(result ?? { answer: null, reason: 'cloud_unavailable' })
+      const diagnostics:AgentDiagnostic[] = []
+      let search:KnowledgeResult|undefined
+      const report = (event:AgentDiagnostic) => { diagnostics.push(event); reportAgentDiagnostic(event) }
+      const result = await runCoachAgent(cloud, coachQuestion, context, rows, today, AGENT_TIMEOUT_MS, passages, report, value=>{search=value})
+      if(result) return c.json(result)
+      // A failed LLM must not prevent verification/use of the separately opted-in embedding service.
+      if(!search && !diagnostics.some(d=>d.stage==='embedding')){
+        const start=Date.now()
+        search=await cloudKnowledge(cloud,body.question.trim())
+        report({stage:'embedding',code:search.method==='hybrid'?'ok':'keyword_fallback',elapsedMs:Date.now()-start})
+      }
+      search ??= {method:'keyword_fallback',passages}
+      const refs=[...new Map([...passages,...search.passages].map(p=>[p.id,p])).values()].slice(0,4)
+      return c.json({ answer:null, reason:'cloud_unavailable', passages:refs, knowledgeMethod:search.method, diagnostics })
     }
     if (!local) return c.json({ answer: null })
     try {

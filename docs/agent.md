@@ -42,7 +42,7 @@ information: the UI warns against it and defaults cloud transmission to off.
 Plans remain deterministic drafts and require explicit confirmation.
 
 The API makes at most two generation requests, one embedding request and at most three tool calls and a
-25-second response timeout. A pending provider invocation may still finish
+38-second Agent deadline. An independent embedding fallback can take up to six additional seconds if embedding was not attempted. A pending provider invocation may still finish
 after a timeout; no second call starts if the first finishes after the deadline.
 Workers AI can incur usage charges depending on the account and quota. The
 separate approximate per-IP limit (four coach requests/minute) is not a global
@@ -52,14 +52,14 @@ execution, not a guarantee that prose is correct.
 
 ## Verification
 
-- 80 automated tests; V8 line coverage 95.7%, branch coverage 92.23%.
+- 85 automated tests; V8 line coverage 95.82%, branch coverage 92.29%.
 - Unit tests exercise deterministic metrics, argument validation, tool IDs,
   failure paths, deadlines and account isolation with a mock inference provider.
 - Integration tests exercise route selection, profile reload, Back navigation,
   opt-in and true source labels (mocked provider).
 - Production frontend/local build and Wrangler dry-run passed. Chromium checked all nine routes, direct link after login, refresh, Back/Forward and 390px mobile width without horizontal overflow. The cloud UI was checked using a simulated response, not live inference.
 - **Not tested:** live cloud model quality, latency, provider quota/availability
-  or production deployment. Automated tests are not a model accuracy benchmark.
+  or successful inference in the updated production deployment. Automated tests are not a model accuracy benchmark. See [cloud evaluation](cloud-eval.md).
 
 ## Existing Worker deployment (no database migration required)
 

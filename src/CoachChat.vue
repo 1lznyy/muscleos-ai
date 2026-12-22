@@ -18,7 +18,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ apply: [plan: Cycle] }>()
 type Trace = { name: string; label: string; detail: string }
-const messages = ref<{ question: string; text: string; source: string; refs: ReturnType<typeof retrieve>; knowledgeMethod:string; generated:boolean; evidence?: Trace[] }[]>([])
+const messages = ref<{ question: string; text: string; source: string; refs: ReturnType<typeof retrieve>; knowledgeMethod:string; generated:boolean; diagnostic?:string; evidence?: Trace[] }[]>([])
 const useCloud = ref(false)
 const thread=ref<HTMLElement>()
 const plan = ref<Cycle | null>(null)
@@ -105,6 +105,7 @@ async function ask(input: string) {
   let refs=retrieve(q)
   let knowledgeMethod='keyword'
   let generated=false
+  let diagnostic:string|undefined
   const plateau = /停滞|瓶颈|卡住|平台期/.test(q)
   if (!plan.value && plateau) {
     text = analyzePlateau(props.rows, result.name, props.today).text
@@ -136,6 +137,11 @@ async function ask(input: string) {
         evidence = Array.isArray(data.evidence) ? data.evidence : undefined
       } else if (data.reason === 'cloud_unavailable') {
         source = '本地规则 · 云端暂不可用'
+        if(Array.isArray(data.passages)) refs=data.passages
+        knowledgeMethod=data.knowledgeMethod==='hybrid'?'hybrid':data.knowledgeMethod==='keyword_fallback'?'keyword_fallback':'keyword'
+        const stages:Record<string,string>={routing:'模型选工具',tools:'工具校验',embedding:'向量检索',answer:'模型生成'}
+        const codes:Record<string,string>={timeout:'超时',provider_error:'服务异常',invalid_response:'响应格式错误',invalid_tool:'工具参数错误',keyword_fallback:'关键词回退',ok:'成功'}
+        if(Array.isArray(data.diagnostics)) diagnostic=data.diagnostics.slice(0,6).filter((d:any)=>Object.hasOwn(stages,d?.stage)&&Object.hasOwn(codes,d?.code)&&Number.isFinite(d?.elapsedMs)).map((d:any)=>stages[d.stage]+'：'+codes[d.code]+'（'+Math.round(d.elapsedMs/100)/10+' 秒）').join(' · ')
       } else if (!res.ok) {
         source = '本地规则 · 请求失败'
       }
@@ -145,10 +151,10 @@ async function ask(input: string) {
   }
   if(!generated && !plan.value && refs.some(r=>r.id.startsWith('R'))) {
     const info=refs.filter(r=>r.id.startsWith('R')).map(r=>'['+r.id+'] '+r.text).join(' ')
-    text=info+(/加重|瓶颈|停滞/.test(q)?' '+text:'')
+    text=info+(/加重|瓶颈|停滞|容量|记录|表现|示例|数据/.test(q)?' '+text:'')
     source='知识库摘录 · 未使用模型回答'
   }
-  messages.value = [...messages.value.slice(-5), { question: q, text, source, evidence, refs, knowledgeMethod, generated }]
+  messages.value = [...messages.value.slice(-5), { question: q, text, source, evidence, refs, knowledgeMethod, generated, diagnostic }]
   busy.value = false
   await nextTick()
   if(thread.value)thread.value.scrollTop=thread.value.scrollHeight
@@ -225,8 +231,7 @@ async function apply() {
     <div class="thread" ref="thread" role="log" aria-label="训练私教对话" aria-live="polite">
     <div v-for="(m, i) in messages" :key="i" class="turn">
       <button type="button" class="excerpt" @click="excerpt(m.question)">摘录到记忆</button><b>{{ m.question }}</b
-      ><small>{{ m.source }}</small
-      ><div v-if="m.evidence?.length" class="agent-trace" aria-label="工具调用记录">
+      ><small>{{ m.source }}</small><small v-if="m.diagnostic" class="agent-diagnostic">{{ m.diagnostic }}</small><div v-if="m.evidence?.length" class="agent-trace" aria-label="工具调用记录">
         <div class="trace-chip" v-for="(item, index) in m.evidence" :key="index"><strong>{{ item.label }}</strong>{{ item.detail }}</div>
       </div><div class="answer">{{ m.text }}</div>
       <details class="memory refs">
