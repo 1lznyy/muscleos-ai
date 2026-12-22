@@ -455,3 +455,14 @@ test('平滑曲线悬浮显示数据且没有常驻标签', async () => {
   expect(w.find('.glass-tip').exists()).toBe(false)
   w.unmount()
 })
+
+import { resting, validProfile as checkProfile } from '../shared/training'
+test('静息代谢范围、参数校验和未设置状态',()=>{
+ expect(resting(186,84,20,'M')).toBe(1908)
+ expect(resting(186,84,20,'F')).toBe(1742)
+ expect(resting(186,84,18,'M')).toBeNull()
+ expect(resting(186,84,79,'F')).toBeNull()
+ expect(resting(186,84,20)).toBeNull()
+ expect(checkProfile({...initial,age:-1})).toBe(false)
+ expect(checkProfile({...initial,sex:'x'})).toBe(false)
+})

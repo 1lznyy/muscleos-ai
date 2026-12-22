@@ -306,3 +306,20 @@ test('开发代理允许指定本机来源，其他来源及跨站请求仍拒�
   expect((await createApp(store).request(url, post('http://127.0.0.1:5173'))).status).toBe(403)
   db.close()
 })
+
+test('CSV 导入按日期原子写入、同日重复组保留、已有日跳过、独立账号隔离', async () => {
+  const db = new DatabaseSync(':memory:')
+  const a = await client(db), b = await client(db), guest = await client(db,'guest')
+  const entry = { exercise: '悍马机卧推', kg: 40, reps: 10, sets: 1 }
+  const payload = { day: dayAt(-1), entries: [entry, entry, { ...entry, reps: 9 }] }
+  const send = (c: typeof a, body: unknown) => c.request('/api/workouts/import-day',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+  expect((await send(guest,payload)).status).toBe(403)
+  expect((await send(a,{ ...payload, entries: [] })).status).toBe(400)
+  expect((await send(a,{ ...payload, entries: [{ ...entry, sets: 2 }] })).status).toBe(400)
+  expect(await (await send(a,payload)).json()).toEqual({inserted:3,skipped:false})
+  expect(await (await send(a,payload)).json()).toEqual({inserted:0,skipped:true})
+  expect((await (await a.request('/api/workouts')).json()).rows).toHaveLength(3)
+  expect((await (await b.request('/api/workouts')).json()).rows).toHaveLength(0)
+  expect(await (await send(b,payload)).json()).toEqual({inserted:3,skipped:false})
+  db.close()
+})

@@ -245,7 +245,7 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
     const profile = await c.req.json().catch(() => null)
     if (!validProfile(profile)) return c.json({ error: '档案格式错误' }, 400)
     const { name, height, weight, goal, includeDemo } = profile
-    const clean = { name, height, weight, goal, includeDemo }
+    const clean = { name, height, weight, goal, includeDemo, age: profile.age, sex: profile.sex }
     await db.batch([
       ['UPDATE accounts SET profile=? WHERE id=?', JSON.stringify(clean), c.get('identity').owner],
     ])
@@ -298,6 +298,26 @@ export function createApp(db: Store, local = false, developmentOrigins: readonly
       rows,
       owner,
     })
+  })
+  // One atomic insert per day; pre-existing personal records are never overwritten.
+  app.post('/api/workouts/import-day', async (c) => {
+    const { owner, guest } = c.get('identity')
+    if (guest) return c.json({ error: '请使用正式账号导入' }, 403)
+    const payload = await c.req.json().catch(() => null)
+    if (!validDay(payload?.day) || !Array.isArray(payload?.entries) ||
+      payload.entries.length < 1 || payload.entries.length > 100 ||
+      !payload.entries.every(isEntry) || !payload.entries.every((entry: { sets: number }) => entry.sets === 1))
+      return c.json({ error: '导入数据格式错误' }, 400)
+    const { day, entries } = payload
+    const rows = await db.query<{ id: number }>(
+      `INSERT INTO entries(owner,day,exercise,kg,reps,sets,demo)
+       SELECT ?,?,json_extract(value,'$.exercise'),json_extract(value,'$.kg'),json_extract(value,'$.reps'),1,0
+       FROM json_each(?) WHERE NOT EXISTS (
+         SELECT 1 FROM entries WHERE owner=? AND day=? AND demo=0
+       ) RETURNING id`,
+      owner, day, JSON.stringify(entries), owner, day,
+    )
+    return c.json({ inserted: rows.length, skipped: rows.length === 0 })
   })
   app.post('/api/workouts', async (c) => {
     if (!c.req.header('content-type')?.startsWith('application/json'))

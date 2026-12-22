@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import ImportPanel from './ImportPanel.vue'
 import CoachChat from './CoachChat.vue'
 import CycleBoard from './CycleBoard.vue'
+import WeightPanel from './WeightPanel.vue'
+import { resting } from '../shared/training'
 import StrengthLab from './StrengthLab.vue'
 import { currentBlock, completedSets, type Cycle, type WeighIn } from '../shared/performance'
 import { CalendarRange, Trophy } from '@lucide/vue'
@@ -99,6 +102,8 @@ const allHistory = ref(false)
 const query = ref('')
 const profile = ref({ ...initial })
 const draft = ref({ ...initial })
+const mass = computed(()=> weights.value[0]?.kg ?? draft.value.weight)
+const kcal = computed(()=>resting(draft.value.height,mass.value,draft.value.age,draft.value.sex))
 const feedback = ref('')
 const editing = ref<Training>()
 const visible = computed(() => rows.value.filter((r) => profile.value.includeDemo || !r.demo))
@@ -419,6 +424,7 @@ async function remove(row: Training) {
               </button>
               <span v-else>{{ records.length }} 条</span>
             </h2>
+            <ImportPanel v-if="page === 1" :today="today" :guest="guest" :request="request" @imported="allHistory = true; query = ''; selected = null; load()" />
             <div v-if="page === 1" class="filters">
               <label
                 ><Search :size="16" /><input name="search"
@@ -560,7 +566,7 @@ async function remove(row: Training) {
                     step="0.1"
                 /></label>
                 <label
-                  >体重 kg<input name="weight"
+                  >档案体重 kg<input name="weight"
                     v-model.number="draft.weight"
                     required
                     type="number"
@@ -577,7 +583,17 @@ async function remove(row: Training) {
                     max="7"
                 /></label>
               </div>
-              <p>身高和体重填 0 表示未设置。</p>
+              <div class="inputs">
+                <label>年龄（周岁）<input name="age" type="number" min="0" max="120" placeholder="选填" :value="draft.age || ''" @input="draft.age = Number(($event.target as HTMLInputElement).value)" /></label>
+                <label>公式性别<select name="sex" :value="draft.sex || ''" @change="draft.sex = ($event.target as HTMLSelectElement).value as Profile['sex']" ><option value="">未设置</option><option value="M">男</option><option value="F">女</option></select></label>
+              </div>
+              <div class="resting">
+                <h2>基础代谢参考<span>静息能量消耗估算</span></h2>
+                <output aria-live="polite">{{ kcal ?? '—' }} <small>kcal / 天</small></output>
+                <p>{{ weights.length ? weights[0].day+' 称重' : '档案体重' }} · {{mass || '—'}} kg　身高 {{draft.height || '—'}} cm</p>
+                <p v-if="!kcal">请填写身高、体重、年龄及公式性别。仅估算 19–78 岁成人，填 0 代表未设置。</p>
+                <p>按 <a href="https://pubmed.ncbi.nlm.nih.gov/2305711/" target="_blank" rel="noopener">Mifflin–St Jeor</a> 原式估算，不含活动消耗。优先使用最新称重，保存档案后保留参数。</p>
+              </div>
               <label class="toggle"
                 ><input name="showDemo" type="checkbox" v-model="draft.includeDemo" />显示并统计示例数据</label
               >
@@ -586,6 +602,7 @@ async function remove(row: Training) {
               <p role="status">{{ feedback }}</p>
             </form>
           </section>
+          <WeightPanel v-if="page===5" :weights="weights" :today="today" :request="request" @update="weights=$event" />
         </div>
       </template>
     </main>

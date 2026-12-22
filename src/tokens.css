@@ -172,3 +172,13 @@
   #app .shell .heading .actions .logout{order:0}
   #app .shell .heading .actions .primary{order:0}
 }
+
+#app .workspace.page5 {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:18px;align-items:start}
+#app .page5 :is(.bio,.weight){width:100%;min-width:0;margin:0;max-width:none;grid-column:auto}
+#app .resting{padding:18px;background:#181a1f;border-radius:14px;margin:14px 0}
+#app .resting output{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
+#app .resting small{font-size:13px;color:#aaaeb8}
+#app .resting a{color:#cf0}
+#app .resting p{font-size:12px;line-height:1.65;color:#b9bcc5;margin:6px 0}
+#app .page5 .weigh{display:flex;flex-wrap:wrap}
+#app .page5 .weigh label{min-width:0;flex:1 1 145px}
